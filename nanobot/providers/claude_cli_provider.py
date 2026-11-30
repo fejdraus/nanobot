@@ -54,6 +54,7 @@ from typing import Any, cast
 from loguru import logger
 
 from nanobot.agent.tools.context import current_request_context
+from nanobot.llm_usage.context import current_llm_usage_source
 from nanobot.providers.base import LLMProvider, LLMResponse, LLMUsage
 
 DEFAULT_TIMEOUT_S = 3600.0
@@ -509,7 +510,14 @@ def _requested_session() -> tuple[str, bool] | None:
 
     Only a well-formed UUID is accepted: the value ends up in argv, and
     anything else could be read by the CLI as a flag.
+
+    The session belongs to the conversation turn. Memory upkeep that runs
+    inside the turn (history compaction) gets a fresh run instead: taking the
+    turn's id would create that session first and make the turn's own
+    ``--session-id`` fail as already in use.
     """
+    if current_llm_usage_source() == "dream":
+        return None
     ctx = current_request_context()
     raw = _as_dict(ctx.metadata.get(SESSION_METADATA_KEY)) if ctx is not None else None
     if raw is None:

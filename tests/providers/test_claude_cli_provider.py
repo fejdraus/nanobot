@@ -336,6 +336,22 @@ async def test_requested_session_is_started_then_resumed(monkeypatch: pytest.Mon
 
 
 @pytest.mark.asyncio
+async def test_memory_compaction_inside_a_turn_leaves_the_turn_session_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nanobot.llm_usage.context import llm_usage_source
+
+    seen = _patch_spawn(monkeypatch, _FakeProcess())
+    with _in_session({"claude_cli": {"session_id": SESSION}}):
+        with llm_usage_source("dream"):
+            await _provider().chat([{"role": "user", "content": "Create a compact replacement checkpoint"}])
+        assert "--session-id" not in seen["argv"] and "--resume" not in seen["argv"]
+
+        await _provider().chat([{"role": "user", "content": "review"}])
+        assert seen["argv"][seen["argv"].index("--session-id") + 1] == SESSION
+
+
+@pytest.mark.asyncio
 async def test_malformed_session_id_never_reaches_argv(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _patch_spawn(monkeypatch, _FakeProcess())
     with _in_session({"claude_cli": {"session_id": "--dangerously-skip-permissions", "resume": True}}):
