@@ -68,3 +68,23 @@ def test_empty_thread_is_skipped() -> None:
 
 def test_email_like_text_is_not_a_mention() -> None:
     assert _triage(_n(REVIEWER), _n(AUTHOR, "write to dev@example.com")) == "review"
+
+
+def _own(*notes: dict[str, Any]) -> str:
+    return triage_thread(list(notes), mr_author=REVIEWER, is_reviewer=_is_reviewer).action
+
+
+def test_own_merge_request_author_reply_to_the_bot_is_reviewed() -> None:
+    assert _own(_n(REVIEWER, "🤖 issue"), _n(REVIEWER, "fixed")) == "review"
+
+
+def test_own_merge_request_bot_note_last_is_skipped() -> None:
+    assert _own(_n(REVIEWER, "🤖 issue"), _n(REVIEWER, "fixed"), _n(REVIEWER, "🤖 thanks")) == "skip"
+
+
+def test_own_merge_request_thread_the_author_started_is_skipped() -> None:
+    assert _own(_n(REVIEWER, "note to self"), _n("lead", "ok")) == "skip"
+
+
+def test_unmarked_reviewer_note_in_someone_elses_merge_request_is_the_reviewers() -> None:
+    assert _triage(_n(REVIEWER, "🤖 issue"), _n(AUTHOR, "fixed"), _n(REVIEWER, "answered by hand")) == "skip"

@@ -58,6 +58,7 @@ from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.base import BaseChannel
 from nanobot.channels.gitlab_review.config import GitLabReviewConfig
+from nanobot.channels.gitlab_review.descriptors import stale_descriptors
 from nanobot.channels.gitlab_review.events import ReviewCandidate, is_draft, parse_event
 from nanobot.channels.gitlab_review.gitlab_api import GitLabApi, GitLabApiError
 from nanobot.channels.gitlab_review.lessons import (
@@ -67,6 +68,7 @@ from nanobot.channels.gitlab_review.lessons import (
     render_lessons,
     select_lessons,
 )
+from nanobot.channels.gitlab_review.localization import localization_faults
 from nanobot.channels.gitlab_review.mcp_client import McpServer
 from nanobot.channels.gitlab_review.people import (
     PeopleStore,
@@ -79,7 +81,9 @@ from nanobot.channels.gitlab_review.people import (
 from nanobot.channels.gitlab_review.prompts import (
     RUSSIAN_RETRY,
     chat_prompt,
+    descriptor_rules,
     dream_prompt,
+    localization_rules,
     recheck_prompt,
     replies_prompt,
     reply_prompt,
@@ -116,7 +120,7 @@ from nanobot.channels.gitlab_review.telegram_api import (
     TelegramApiError,
     TelegramMessage,
 )
-from nanobot.channels.gitlab_review.triage import triage_thread
+from nanobot.channels.gitlab_review.triage import by_reviewer, triage_thread
 from nanobot.channels.gitlab_review.vpn import asks_reconnect, verification_code, vpn_request
 from nanobot.config.paths import get_runtime_subdir
 from nanobot.events import ResponseSourceEvent
@@ -211,22 +215,6 @@ def _notes(discussion: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(notes, list):
         return []
     return [cast("dict[str, Any]", note) for note in cast("list[object]", notes) if isinstance(note, dict)]
-
-
-def _author(note: dict[str, Any]) -> str | None:
-    author = note.get("author")
-    username = cast("dict[str, Any]", author).get("username") if isinstance(author, dict) else None
-    return username if isinstance(username, str) else None
-
-
-def _opened_by(discussion: dict[str, Any]) -> str | None:
-    notes = _notes(discussion)
-    return _author(notes[0]) if notes else None
-
-
-def _last_by(discussion: dict[str, Any]) -> str | None:
-    notes = [note for note in _notes(discussion) if not note.get("system")]
-    return _author(notes[-1]) if notes else None
 
 
 def _unresolved(discussion: dict[str, Any]) -> bool:
@@ -738,7 +726,7 @@ class GitLabReviewChannel(BaseChannel):
             return "в этом же черновике замечание, апрув — после его закрытия"
         open_threads = [
             discussion for discussion in await self._gitlab.list_discussions(info.iid)
-            if _unresolved(discussion) and self.config.is_reviewer(_opened_by(discussion))
+            if _unresolved(discussion) and self._opened_by_reviewer(discussion, info)
         ]
         if open_threads:
             return f"не закрыто ваших тредов: {len(open_threads)}"
@@ -945,10 +933,15 @@ class GitLabReviewChannel(BaseChannel):
         if candidate.kind == "merge_request":
             if own and not self.config.review_own_merge_requests:
                 return
+            changes = await self._changes(info.iid)
             prompt = review_prompt(
                 info.iid,
                 own=own,
-                lessons=await self._lessons_for(info),
+                descriptors="" if changes is None else descriptor_rules(stale_descriptors(changes)),
+                localization="" if changes is None else localization_rules(
+                    [fault.render() for fault in localization_faults(changes)]
+                ),
+                lessons=await self._lessons_for(info, changes),
                 people=self._people_for(authors),
                 authors=authors,
                 attachments_dir=self.config.attachments_dir,
@@ -1035,6 +1028,15 @@ class GitLabReviewChannel(BaseChannel):
             authors=authors,
         )
 
+    def _by_reviewer(self, note: dict[str, Any], info: _MergeRequestInfo) -> bool:
+        return by_reviewer(
+            note, own_merge_request=self.config.is_reviewer(info.author), is_reviewer=self.config.is_reviewer
+        )
+
+    def _opened_by_reviewer(self, discussion: dict[str, Any], info: _MergeRequestInfo) -> bool:
+        notes = _notes(discussion)
+        return bool(notes) and self._by_reviewer(notes[0], info)
+
     async def _all_threads_answered(self, info: _MergeRequestInfo) -> list[str] | None:
         """The reviewer's answered threads when none still waits for an answer.
 
@@ -1046,13 +1048,18 @@ class GitLabReviewChannel(BaseChannel):
         assert self._gitlab is not None
         threads = [
             discussion for discussion in await self._gitlab.list_discussions(info.iid)
-            if self.config.is_reviewer(_opened_by(discussion))
+            if self._opened_by_reviewer(discussion, info)
         ]
-        if any(_unresolved(thread) and self.config.is_reviewer(_last_by(thread)) for thread in threads):
+
+        def last_by_reviewer(thread: dict[str, Any]) -> bool:
+            notes = [note for note in _notes(thread) if not note.get("system")]
+            return bool(notes) and self._by_reviewer(notes[-1], info)
+
+        if any(_unresolved(thread) and last_by_reviewer(thread) for thread in threads):
             return None
         answered = [
             str(thread.get("id")) for thread in threads
-            if any(not self.config.is_reviewer(_author(note)) for note in _notes(thread))
+            if any(not self._by_reviewer(note, info) for note in _notes(thread))
         ]
         if not answered:
             return None
@@ -1111,7 +1118,16 @@ class GitLabReviewChannel(BaseChannel):
                 lines.append(f"Задача: {key}")
         return "\n".join(lines)
 
-    async def _lessons_for(self, info: _MergeRequestInfo) -> str:
+    async def _changes(self, iid: int) -> list[dict[str, Any]] | None:
+        """Changed files of the MR, or ``None`` when GitLab does not give them; never blocks a review."""
+        assert self._gitlab is not None
+        try:
+            return await self._gitlab.get_changes(iid)
+        except Exception:
+            self.logger.exception("MR !{}: changed files unavailable, reviewing without the checks on them", iid)
+            return None
+
+    async def _lessons_for(self, info: _MergeRequestInfo, changes: list[dict[str, Any]] | None = None) -> str:
         """Lessons matching this MR's changes; never blocks a review on failure."""
         iid = info.iid
         directory = self.config.lessons_dir.strip()
@@ -1123,7 +1139,8 @@ class GitLabReviewChannel(BaseChannel):
             lessons = [note for note in notes if note.applies_to or note.keywords]
             if not notes:
                 return ""
-            changes = await self._gitlab.get_changes(iid)
+            if changes is None:
+                changes = await self._gitlab.get_changes(iid)
             paths = {
                 str(change.get(key) or "")
                 for change in changes
@@ -1799,7 +1816,7 @@ class GitLabReviewChannel(BaseChannel):
             assert action.discussion_id
             await self._gitlab.reply(info.iid, action.discussion_id, action.body)
             discussion = await self._gitlab.get_discussion(info.iid, action.discussion_id)
-            if not self.config.is_reviewer(_opened_by(discussion)):
+            if not self._opened_by_reviewer(discussion, info):
                 return "опубликовано"
             if action.awaits_author and _resolved(discussion):
                 await self._gitlab.set_thread_resolved(info.iid, action.discussion_id, False)

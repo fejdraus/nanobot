@@ -646,6 +646,15 @@ async def test_own_mr_is_reviewed_when_enabled(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_own_mr_author_answer_to_the_bot_runs_thread_review(tmp_path: Path) -> None:
+    async with Harness(tmp_path, review_own_merge_requests=True, review_timeout_s=0.05) as h:
+        h.gitlab.mr["author"] = {"username": "a.tyra"}
+        h.gitlab.discussions["d1"] = [_note("a.tyra", "🤖 issue"), _note("a.tyra", "fixed it")]
+        await h.channel.process(ReviewCandidate(kind="note", iid=42, discussion_id="d1"))
+    assert "fixed it" in h.inbound[0].content
+
+
+@pytest.mark.asyncio
 async def test_approval_of_own_mr_is_never_drafted_or_published(tmp_path: Path) -> None:
     async with Harness(tmp_path, review_own_merge_requests=True) as h:
         h.gitlab.mr["author"] = {"username": "a.tyra"}
@@ -689,6 +698,25 @@ async def test_lesson_failure_does_not_block_the_review(tmp_path: Path) -> None:
         await h.channel.process(ReviewCandidate(kind="merge_request", iid=42))
     assert "review-gitlab-mrs" in h.inbound[0].content
     assert "Lessons from the review memory" not in h.inbound[0].content
+    assert "ModifiedOnUtc" not in h.inbound[0].content
+
+
+@pytest.mark.asyncio
+async def test_changed_element_with_old_modified_date_goes_into_the_review_prompt(tmp_path: Path) -> None:
+    async with Harness(tmp_path, review_timeout_s=0.05) as h:
+        await h.channel.process(ReviewCandidate(kind="merge_request", iid=42))
+    assert "- Pkg/AMLead/Schemas/LeadPage/descriptor.json" in h.inbound[0].content
+
+
+@pytest.mark.asyncio
+async def test_english_title_in_cyrillic_goes_into_the_review_prompt(tmp_path: Path) -> None:
+    async with Harness(tmp_path, review_timeout_s=0.05) as h:
+        h.gitlab.changes.append({
+            "new_path": "Pkg/AMLead/Resources/LeadPage.ClientUnit/resource.en-US.xml",
+            "diff": '@@ -0,0 +1 @@\n+<Item Name="Caption" Value="Страница лида" />',
+        })
+        await h.channel.process(ReviewCandidate(kind="merge_request", iid=42))
+    assert 'resource.en-US.xml: "Страница лида" — Cyrillic text in en-US' in h.inbound[0].content
 
 
 @pytest.mark.asyncio

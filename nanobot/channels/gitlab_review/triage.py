@@ -12,6 +12,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
+from nanobot.channels.gitlab_review.gitlab_api import is_marked_as_ai
+
 Action = Literal["review", "skip", "notify", "ask"]
 
 _MENTION_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9_][A-Za-z0-9_.\-]*)")
@@ -55,18 +57,23 @@ def triage_thread(
     author = _author(newest)
     body = str(newest.get("body") or "")
     note_id = _int(newest.get("id"))
+    own_merge_request = is_reviewer(mr_author)
 
     def decide(action: Action, reason: str) -> TriageDecision:
         return TriageDecision(action, reason, note_id=note_id, note_author=author, note_body=body)
 
-    if is_reviewer(author):
+    def speaker(note: Mapping[str, Any]) -> str | None:
+        if by_reviewer(note, own_merge_request=own_merge_request, is_reviewer=is_reviewer):
+            return None
+        return (_author(note) or "").casefold()
+
+    if speaker(newest) is None:
         return decide("skip", "newest note is the reviewer's own")
 
     mentioned = mentions(body)
     reviewer_mentioned = any(is_reviewer(name) for name in mentioned)
-    starter = _author(human[0])
 
-    if not is_reviewer(starter):
+    if speaker(human[0]) is not None:
         if reviewer_mentioned:
             return decide("notify", "reviewer mentioned in someone else's thread")
         return decide("skip", "thread was not started by the reviewer")
@@ -76,26 +83,33 @@ def triage_thread(
     if mentioned:
         return decide("skip", "question addressed to someone else")
 
-    previous = _previous_speaker(human, author)
-    if previous is None or is_reviewer(previous):
+    same = speaker(newest)
+    earlier = [speaker(note) for note in human[:-1]]
+    previous = next((who for who in reversed(earlier) if who != same), same)
+    if previous is None or previous == same:
         return decide("review", "reply to the reviewer's note")
 
-    same = (author or "").casefold()
-    if mr_author and same == mr_author.casefold() and previous.casefold() != same:
+    if mr_author and same == mr_author.casefold():
         return decide(
             "ask", f"merge request author replied after {previous}; unclear whom it addresses"
         )
     return decide("skip", f"reply to {previous}, not to the reviewer")
 
 
-def _previous_speaker(notes: Sequence[Mapping[str, Any]], author: str | None) -> str | None:
-    """Return who spoke before the newest note's author started their run of notes."""
-    same = (author or "").casefold()
-    for note in reversed(notes[:-1]):
-        speaker = _author(note)
-        if (speaker or "").casefold() != same:
-            return speaker
-    return None
+def by_reviewer(
+    note: Mapping[str, Any], *, own_merge_request: bool, is_reviewer: Callable[[str | None], bool]
+) -> bool:
+    """Whether the reviewer wrote a note.
+
+    The bot publishes under the reviewer's own account. In someone else's merge
+    request everything from that account is the reviewer's side, whether the bot
+    or the person wrote it. In the reviewer's own merge request the account
+    speaks for two: the bot, whose texts carry the AI mark, and the author, who
+    answers the bot's remarks without it.
+    """
+    if not is_reviewer(_author(note)):
+        return False
+    return not own_merge_request or is_marked_as_ai(str(note.get("body") or ""))
 
 
 def _author(note: Mapping[str, Any]) -> str | None:

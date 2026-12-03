@@ -40,6 +40,12 @@ def mark_as_ai(body: str) -> str:
     return f"{AI_MARK} {body}"
 
 
+def is_marked_as_ai(body: str) -> bool:
+    """Whether a GitLab text carries the mark the bot puts on everything it publishes."""
+    text = (body or "").lstrip()
+    return text.startswith(AI_MARK) or text.startswith(_OLD_MARKS)
+
+
 class GitLabApiError(RuntimeError):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)

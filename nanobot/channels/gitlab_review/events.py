@@ -11,6 +11,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
+from nanobot.channels.gitlab_review.gitlab_api import is_marked_as_ai
+
 MERGE_REQUEST_EVENT = "Merge Request Hook"
 NOTE_EVENT = "Note Hook"
 
@@ -107,7 +109,9 @@ def _parse_note(
     author = _mapping(payload.get("user"))
     username = author.get("username") if author else None
     if is_reviewer(username if isinstance(username, str) else None):
-        return None
+        own_merge_request = _positive_int(attributes.get("author_id")) == _positive_int(merge_request.get("author_id"))
+        if not own_merge_request or is_marked_as_ai(str(attributes.get("note") or "")):
+            return None
     iid = _positive_int(merge_request.get("iid"))
     discussion_id = attributes.get("discussion_id")
     if iid is None or not isinstance(discussion_id, str) or not discussion_id:

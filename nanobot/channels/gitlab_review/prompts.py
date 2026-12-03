@@ -106,6 +106,39 @@ def people_rules(usernames: list[str]) -> str:
     )
 
 
+def descriptor_rules(stale: list[str]) -> str:
+    """What code found about ModifiedOnUtc of the changed package elements."""
+    found = (
+        "These elements were found:\n" + "\n".join(f"- {path}" for path in stale) + "\nThis is a fact, "
+        "not a guess: propose a remark for each of them (one general comment may cover several) and "
+        "explain what will not take effect on the stand. "
+        if stale
+        else "None were found. "
+    )
+    return (
+        "Code checked the MR diff for package elements (Schemas, Data, SqlScripts, Assemblies) that "
+        "changed while ModifiedOnUtc in their descriptor.json stayed the same. Installing the package "
+        "compares this date with the database and may leave the old version of the element on the "
+        f"stand. {found}Do not search the diff for this yourself."
+    )
+
+
+def localization_rules(faults: list[str]) -> str:
+    """What code found in the schema titles the MR adds."""
+    found = (
+        "These titles were found:\n" + "\n".join(f"- {fault}" for fault in faults) + "\nThis is a fact, "
+        "not a guess: propose a remark for them (one comment may cover several), suggest a title in the "
+        "right language and say where users of that culture will see the wrong one. "
+        if faults
+        else "None were found. "
+    )
+    return (
+        "Code checked the schema titles (Caption in resource.<culture>.xml) the MR adds for Cyrillic "
+        "text in en-US, a default name the wizard gives a new schema, and a kk-KZ title copied from "
+        f"en-US. {found}Other localization problems are still yours to find."
+    )
+
+
 def review_prompt(
     iid: int,
     *,
@@ -114,14 +147,17 @@ def review_prompt(
     people: str = "",
     authors: list[str] | None = None,
     attachments_dir: str = "",
+    descriptors: str = "",
+    localization: str = "",
 ) -> str:
     own_note = f"{_OWN_MR}\n\n" if own else ""
+    descriptors_note = "".join(f"{text}\n\n" for text in (descriptors, localization) if text)
     lessons_note = f"{lessons}\n\n" if lessons else ""
     people_note = f"{people}\n\n" if people else ""
     extra = [rule for rule in (attachment_rules(attachments_dir, iid), people_rules(authors or [])) if rule]
     return (
         f"Run the review-gitlab-mrs skill for merge request !{iid}.\n\n"
-        f"Merge request !{iid} was opened. Review it.\n\n{own_note}{lessons_note}{people_note}"
+        f"Merge request !{iid} was opened. Review it.\n\n{own_note}{descriptors_note}{lessons_note}{people_note}"
         f"{_DRAFT_RULES}" + "".join(f"\n\n{rule}" for rule in extra)
     )
 

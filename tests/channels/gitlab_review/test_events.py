@@ -92,6 +92,16 @@ def test_reviewer_own_note_is_ignored() -> None:
     assert _parse(NOTE_EVENT, _note(username="A.Tyra")) is None
 
 
+def test_reviewer_answer_in_own_merge_request_is_a_candidate() -> None:
+    payload = _note(username="a.tyra", author_id=7, note="fixed")
+
+    assert _parse(NOTE_EVENT, payload) is not None
+
+
+def test_bot_note_in_own_merge_request_is_ignored() -> None:
+    assert _parse(NOTE_EVENT, _note(username="a.tyra", author_id=7, note="🤖 issue")) is None
+
+
 def test_system_note_is_ignored() -> None:
     assert _parse(NOTE_EVENT, _note(system=True)) is None
 
