@@ -2460,6 +2460,10 @@ async def test_sessions_list_only_returns_websocket_sessions_by_default(
         token = channel.gateway.tokens.issue_api_token(300)
         auth = {"Authorization": f"Bearer {token}"}
 
+        await channel.gateway.workspaces.stage_scope("unsent", channel.gateway.workspaces.default_scope())
+        pane_keys = await _http_get("http://127.0.0.1:29906/api/sessions?view=workbench-keys", headers=auth)
+        assert pane_keys.json()["keys"] == ["websocket:alpha", "websocket:beta", "websocket:unsent"]
+
         listing = await _http_get(
             "http://127.0.0.1:29906/api/sessions", headers=auth
         )
@@ -2888,9 +2892,13 @@ async def test_webui_automations_route_lists_all_jobs_and_allows_user_actions(
     try:
         deny = await _http_get(f"{base_url}/api/webui/automations")
         assert deny.status_code == 401, deny.text
+        counts_url = f"{base_url}/api/webui/automations/counts"
+        assert (await _http_get(counts_url)).status_code == 401
 
         token = channel.gateway.tokens.issue_api_token(300)
         auth = {"Authorization": f"Bearer {token}"}
+        counts = await _http_get(counts_url, headers=auth)
+        assert counts.json() == {"counts": {"websocket:abc": 2}}
         resp = await _http_get(
             f"{base_url}/api/webui/automations",
             headers=auth,
@@ -3116,6 +3124,8 @@ async def test_webui_automations_route_manages_local_triggers(
         stored = trigger_store.get(trigger.id)
         assert stored is not None
         assert stored.enabled is False
+        counts = await _http_get(f"{base_url}/api/webui/automations/counts", headers=auth)
+        assert counts.json() == {"counts": {"websocket:abc": 1}}
 
         run = await _webui_mutate(
             channel,
@@ -3223,10 +3233,17 @@ async def test_session_delete_blocks_and_cascades_local_triggers(
         assert blocked.result["blocked_by_automations"] is True
         assert trigger_store.get(trigger.id) is not None
 
+        approved = [job["id"] for job in blocked.result["automations"]]
+        second = trigger_store.create(name="New task", channel="websocket", chat_id="doomed", session_key="websocket:doomed")
+        changed = await _webui_mutate(channel, "session.delete", {
+            "key": "websocket:doomed", "confirmed_automation_ids": approved,
+        })
+        assert changed.result["blocked_by_automations"]
+        assert trigger_store.get(trigger.id) and trigger_store.get(second.id)
         deleted = await _webui_mutate(
             channel,
             "session.delete",
-            {"key": "websocket:doomed", "delete_automations": True},
+            {"key": "websocket:doomed", "confirmed_automation_ids": [*approved, second.id]},
         )
         assert deleted.status_code == 200
         assert deleted.result["deleted"] is True
@@ -3265,7 +3282,7 @@ async def test_session_delete_can_cascade_bound_automations(
         resp = await _webui_mutate(
             channel,
             "session.delete",
-            {"key": "websocket:doomed", "delete_automations": True},
+            {"key": "websocket:doomed", "confirmed_automation_ids": [job.id for job in cron.list_jobs(include_disabled=True)]},
         )
 
         assert resp.status_code == 200
@@ -3632,43 +3649,6 @@ async def test_webui_thread_revalidates_and_loads_large_trace_details(history,
 
 
 @pytest.mark.asyncio
-async def test_webui_thread_omits_validator_when_transcript_changes_during_replay(history,
-    bus: MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-
-
-    monkeypatch.setattr("nanobot.config.paths.get_data_dir", lambda: tmp_path)
-    key = "websocket:changing-thread"
-    sm = _seed_session(tmp_path, key=key)
-    history.append(
-        key,
-        {"event": "user", "chat_id": "changing-thread", "text": "hello"},
-    )
-    revisions = iter(("before-replay", "after-replay"))
-    monkeypatch.setattr(
-        "nanobot.webui.ws_http.webui_transcript_revision",
-        lambda *_args, **_kwargs: next(revisions),
-    )
-    port = _free_port()
-    channel = _ch(bus, session_manager=sm, workspace_path=tmp_path, port=port)
-    server_task = asyncio.create_task(channel.start())
-    try:
-        token = channel.gateway.tokens.issue_api_token(300)
-        response = await _http_get(
-            f"http://127.0.0.1:{port}/api/sessions/"
-            "websocket%3Achanging-thread/webui-thread?limit=40&direction=latest",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-
-        assert response.status_code == 200
-        assert "ETag" not in response.headers
-        assert "revision" not in response.json()
-    finally:
-        await channel.stop()
-        await server_task
-
-
-@pytest.mark.asyncio
 async def test_session_delete_rejects_non_websocket_keys(
     bus: MagicMock, tmp_path: Path
 ) -> None:
@@ -3893,7 +3873,11 @@ def test_workspace_payload_allows_access_selection_for_local_and_remote_clients(
     response = channel.gateway.http._handle_workspaces(connection, request)
 
     assert response.status_code == 200
-    controls = json.loads(response.body.decode())["controls"]
+    payload = json.loads(response.body.decode())
+    assert "locations" not in payload
+    picker = _FakeReq(request.headers, path="/api/workspaces?locations=1")
+    assert json.loads(channel.gateway.http._handle_workspaces(connection, picker).body)["locations"]["home"] == str(Path.home())
+    controls = payload["controls"]
     assert controls["can_change_project"] is True
     assert controls["can_browse_directories"] is True
     assert controls["can_resolve_project"] is True

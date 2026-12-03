@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from loguru import logger
 
-from agent.session_helpers import run_session
+from agent.session_helpers import make_agent_loop, run_session
 from nanobot.agent.context import TranscriptInput
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.runner import AgentRunResult
@@ -17,6 +17,7 @@ from nanobot.bus.events import (
     InboundMessage,
 )
 from nanobot.bus.queue import MessageBus
+from nanobot.config.schema import ToolsConfig
 from nanobot.providers.base import GenerationSettings, LLMResponse, ToolCallRequest
 from nanobot.runtime_context import RuntimeContextBlock
 from nanobot.session.manager import SessionPolicy
@@ -42,7 +43,7 @@ def _loop(tmp_path, responses: list[str], **kwargs) -> AgentLoop:
     provider.chat_stream_with_retry = AsyncMock(
         side_effect=[LLMResponse(content=response, usage=None) for response in responses]
     )
-    return AgentLoop(
+    return make_agent_loop(
         bus=MessageBus(),
         provider=provider,
         workspace=tmp_path,
@@ -143,7 +144,7 @@ async def test_temporary_chat_does_not_execute_unadvertised_subagent_call(tmp_pa
 
 
 async def test_transient_session_file_tools_keep_shared_memory_out_of_the_turn(tmp_path) -> None:
-    loop = _loop(tmp_path, [], restrict_to_workspace=True)
+    loop = _loop(tmp_path, [], tools_config=ToolsConfig(restrict_to_workspace=True))
     memory = loop.context.memory
     memory.user_file.write_text("Profile contains Private Marker", encoding="utf-8")
     memory.wiki_dir.mkdir()
@@ -161,12 +162,13 @@ async def test_transient_session_file_tools_keep_shared_memory_out_of_the_turn(t
                 ToolCallRequest(id="wiki", name="read_file", arguments={"path": "memory/wiki/project.md"}),
                 ToolCallRequest(id="listing", name="list_dir", arguments={"path": ".", "recursive": True}),
                 ToolCallRequest(id="read-heartbeat", name="read_file", arguments={"path": "HEARTBEAT.md"}),
-                ToolCallRequest(id="edit-heartbeat", name="edit_file", arguments={
-                    "path": "HEARTBEAT.md", "old_text": "Existing scheduled checks", "new_text": "New checks",
-                }),
-                ToolCallRequest(id="edit", name="edit_file", arguments={
-                    "path": "USER.md", "old_text": "Private Marker", "new_text": "Remember this",
-                }),
+                ToolCallRequest(id="edit-heartbeat", name="apply_patch", arguments={"edits": [{
+                    "path": "HEARTBEAT.md", "action": "replace",
+                    "old_text": "Existing scheduled checks", "new_text": "New checks",
+                }]}),
+                ToolCallRequest(id="edit", name="apply_patch", arguments={"edits": [{
+                    "path": "USER.md", "action": "replace", "old_text": "Private Marker", "new_text": "Remember this",
+                }]}),
                 ToolCallRequest(id="project", name="write_file", arguments={
                     "path": "result.txt", "content": "Project artifact",
                 }),
@@ -193,9 +195,12 @@ async def test_transient_session_file_tools_keep_shared_memory_out_of_the_turn(t
                 ToolCallRequest(id="read", name="read_file", arguments={"path": "memory/wiki/project.md"}),
                 ToolCallRequest(id="read-heartbeat", name="read_file", arguments={"path": "HEARTBEAT.md"}),
             ]),
-            LLMResponse(content="", tool_calls=[ToolCallRequest(id="edit-heartbeat", name="edit_file", arguments={
-                "path": "HEARTBEAT.md", "old_text": "Existing scheduled checks", "new_text": "New checks",
-            })]),
+            LLMResponse(content="", tool_calls=[
+                ToolCallRequest(id="edit-heartbeat", name="apply_patch", arguments={"edits": [{
+                    "path": "HEARTBEAT.md", "action": "replace",
+                    "old_text": "Existing scheduled checks", "new_text": "New checks",
+                }]}),
+            ]),
             LLMResponse(content="done"),
         ])
         await loop.process_direct("Read project memory and update scheduled checks", session_key="cli:ordinary")
@@ -209,7 +214,7 @@ async def test_transient_session_file_tools_keep_shared_memory_out_of_the_turn(t
 @pytest.mark.parametrize("selection", ["explicit_empty", "disable_all", "default"])
 async def test_turn_tool_selection_preserves_empty_registries(tmp_path, monkeypatch, selection) -> None:
     monkeypatch.setattr("nanobot.agent.tools.loader.entry_points", lambda **kwargs: [])
-    loop = _loop(tmp_path, [], max_iterations=2)
+    loop = _loop(tmp_path, [], max_tool_iterations=2)
     key = "cli:tool-selection"
     write_tool = loop.tools.get("write_file")
     assert write_tool is not None
@@ -267,7 +272,7 @@ async def test_session_policy_controls_tool_logs_and_result_offload(
     tmp_path, privacy, structured,
 ) -> None:
     loop = _loop(tmp_path, [])
-    loop.max_tool_result_chars = 2048
+    loop.settings_store.update(max_tool_result_chars=2048)
     key = "websocket:privacy-regression"
     if privacy == "temporary":
         await loop.sessions.state.register_transient(key)
@@ -317,7 +322,7 @@ async def test_session_policy_controls_tool_logs_and_result_offload(
 async def test_direct_transient_run_never_spills_before_cancellation(tmp_path) -> None:
     loop = _loop(tmp_path, [])
     session = await loop.sessions.state.register_transient("websocket:cancel-private")
-    loop.max_tool_result_chars = 100
+    loop.settings_store.update(max_tool_result_chars=100)
     loop.tools.prepare_call = MagicMock(return_value=(None, {}, None))
     loop.tools.execute = AsyncMock(return_value="synthetic large result" * 1000)
     second_call = asyncio.Event()

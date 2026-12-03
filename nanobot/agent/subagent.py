@@ -32,10 +32,12 @@ from nanobot.agent.tools.exec_session import ExecSessionManager
 from nanobot.agent.tools.file_state import FileStates
 from nanobot.agent.tools.loader import ToolLoader
 from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.agent.tools.tool_search import mcp_server_directory, tool_view
 from nanobot.agent.turn_hooks import AgentTurnHookSpec, build_agent_turn_hook
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.bus.runtime_events import RuntimeEventContext, SubagentTaskChanged
+from nanobot.config.live_settings import SettingsSnapshot, SettingsStore
 from nanobot.config.network import NetworkConfig
 from nanobot.config.schema import AgentDefaults, ToolsConfig
 from nanobot.context_sources import without_source_capture
@@ -61,6 +63,7 @@ class _SubagentOrigin(TypedDict):
     channel: str
     chat_id: str
     session_key: str | None
+    session_generation: NotRequired[str | None]
     llm_usage_source: NotRequired[LLMUsageSource]
 
 
@@ -94,6 +97,8 @@ class _SubagentTask:
     status: SubagentStatus
     session: Session
     runtime: LLMRuntime
+    settings: SettingsSnapshot
+    tools_config: ToolsConfig
     origin: _SubagentOrigin
     origin_message_id: str | None = None
     workspace_scope: WorkspaceScope | None = None
@@ -120,7 +125,8 @@ class _SubagentTask:
         self.status.state = self.status.phase = "stopping"
         return True
 
-    def finish(self, max_chars: int, cleanup_error: str | None = None) -> _SubagentOutcome:
+    def finish(self, cleanup_error: str | None = None) -> _SubagentOutcome:
+        max_chars = self.settings.max_tool_result_chars
         execution_outcome = self.outcome
         if execution_outcome is None:
             raise RuntimeError("cannot finish a task before execution has an outcome")
@@ -223,6 +229,7 @@ class SubagentManager:
         max_concurrent_subagents: int | None = None,
         *,
         consolidator: Consolidator,
+        settings_store: SettingsStore | None = None,
         network_config: NetworkConfig | None = None,
         session_manager: SessionManager | None = None,
         exec_session_manager: ExecSessionManager | None = None,
@@ -233,10 +240,6 @@ class SubagentManager:
             raise TypeError("SubagentManager.__init__() missing required argument: 'workspace'")
         if bus is None:
             raise TypeError("SubagentManager.__init__() missing required argument: 'bus'")
-        if max_tool_result_chars is None:
-            raise TypeError(
-                "SubagentManager.__init__() missing required argument: 'max_tool_result_chars'"
-            )
         if model is not None and provider is None:
             raise TypeError("SubagentManager model compatibility argument requires provider")
 
@@ -258,14 +261,19 @@ class SubagentManager:
         self.bus = bus
         self.tools_config = tools_config or ToolsConfig()
         self.network_config = network_config or NetworkConfig()
-        self.max_tool_result_chars = max_tool_result_chars
+        if settings_store is None:
+            # Standalone SDK managers take their limits from the public constructor.
+            if max_tool_result_chars is None:
+                raise TypeError("SubagentManager requires max_tool_result_chars or a settings_store")
+            defaults.max_tool_result_chars = max_tool_result_chars
+            if max_iterations is not None:
+                defaults.max_tool_iterations = max_iterations
+            settings_store = SettingsStore.from_defaults(defaults)
+        elif max_tool_result_chars is not None or max_iterations is not None:
+            raise TypeError("pass a settings_store or standalone limits, not both")
+        self.settings_store = settings_store
         self.restrict_to_workspace = restrict_to_workspace
         self.disabled_skills = set(disabled_skills or [])
-        self.max_iterations = (
-            max_iterations
-            if max_iterations is not None
-            else defaults.max_tool_iterations
-        )
         self.max_concurrent_subagents = (
             max_concurrent_subagents
             if max_concurrent_subagents is not None
@@ -339,7 +347,7 @@ class SubagentManager:
 
     async def _finish(self, record: _SubagentTask,
                 cleanup_error: str | None = None) -> _SubagentOutcome:
-        outcome = record.finish(self.max_tool_result_chars, cleanup_error)
+        outcome = record.finish(cleanup_error)
         await self._save_transcript(record)
         await self._save_status(record.status)
         self._terminal_statuses[record.status.task_id] = record.snapshot()
@@ -591,7 +599,7 @@ class SubagentManager:
         session_key: str | None, origin_message_id: str | None,
         temperature: float | None, workspace_scope: WorkspaceScope | None,
         runtime: LLMRuntime | None, *, announce: bool, origin_turn_id: str | None,
-        session_policy: SessionPolicy | None,
+        session_policy: SessionPolicy | None, session_generation: str | None = None,
     ) -> _SubagentTask:
         self.bus.admission.check()
         if runtime is None:
@@ -613,6 +621,8 @@ class SubagentManager:
             origin_message_id=origin_message_id,
             origin_turn_id=origin_turn_id,
         )
+        settings = self.settings_store.current
+        tools_config = self._subagent_tools_config()
         self._admitting += 1
         try:
             if self.sessions is not None:
@@ -639,9 +649,12 @@ class SubagentManager:
             status=status,
             session=child,
             runtime=runtime,
+            settings=settings,
+            tools_config=tools_config,
             origin={
                 "channel": origin_channel, "chat_id": origin_chat_id,
-                "session_key": owner, "llm_usage_source": current_llm_usage_source(),
+                "session_key": owner, "session_generation": session_generation,
+                "llm_usage_source": current_llm_usage_source(),
             },
             origin_message_id=origin_message_id,
             workspace_scope=workspace_scope,
@@ -671,13 +684,14 @@ class SubagentManager:
         runtime: LLMRuntime | None = None,
         origin_turn_id: str | None = None,
         session_policy: SessionPolicy | None = None,
+        session_generation: str | None = None,
     ) -> str:
         """Start background work and route its terminal result to the parent."""
         try:
             record = await self._create_task(
                 task, label, origin_channel, origin_chat_id, session_key,
                 origin_message_id, temperature, workspace_scope, runtime, announce=True, origin_turn_id=origin_turn_id,
-                session_policy=session_policy,
+                session_policy=session_policy, session_generation=session_generation,
             )
         except SubagentControlError as exc:
             return ToolResult.error(f"Error: {exc}")
@@ -699,13 +713,14 @@ class SubagentManager:
         runtime: LLMRuntime | None = None,
         origin_turn_id: str | None = None,
         session_policy: SessionPolicy | None = None,
+        session_generation: str | None = None,
     ) -> str:
         """Wait for the same task lifecycle without a background notice."""
         try:
             record = await self._create_task(
                 task, label, origin_channel, origin_chat_id, session_key,
                 origin_message_id, temperature, workspace_scope, runtime, announce=False, origin_turn_id=origin_turn_id,
-                session_policy=session_policy,
+                session_policy=session_policy, session_generation=session_generation,
             )
         except SubagentControlError as exc:
             return ToolResult.error(f"Error: {exc}")
@@ -815,13 +830,15 @@ class SubagentManager:
                 await self._save_status(status)
 
         root = workspace_scope.project_path if workspace_scope is not None else self.workspace
-        cfg = None
+        cfg = record.tools_config
         if workspace_scope is not None:
-            cfg = self._subagent_tools_config()
             cfg.restrict_to_workspace = workspace_scope.restrict_to_workspace
         # Construct from the agent workspace; the bound scope below supplies the project cwd.
         tools = self._build_tools(tools_config=cfg, exec_owner_key=record.exec_owner_key)
+        tools = tool_view(tools, disabled=record.session.policy.disabled_tools)
         system_prompt = self._build_subagent_prompt(workspace=root)
+        if servers := mcp_server_directory(tools):
+            system_prompt += "\n\n" + render_template("agent/mcp_servers.md", servers=servers)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             *record.session.get_history(),
@@ -849,7 +866,7 @@ class SubagentManager:
             registered_hook_factories=[create_file_edit_activity_hook],
             turn_hooks=[activity, _SubagentHook(
                 status, check_active=record.raise_if_stopping,
-                max_result_chars=self.max_tool_result_chars,
+                max_result_chars=record.settings.max_tool_result_chars,
                 on_status=save_observation,
             )],
             ephemeral=not record.session.policy.persist,
@@ -887,8 +904,9 @@ class SubagentManager:
                 initial_messages=messages,
                 tools=tools,
                 runtime=runtime,
-                max_iterations=self.max_iterations,
-                max_tool_result_chars=self.max_tool_result_chars,
+                max_iterations=record.settings.max_tool_iterations,
+                max_tool_result_chars=record.settings.max_tool_result_chars,
+                provider_retry_mode=record.settings.provider_retry_mode,
                 hook=hook,
                 max_iterations_message="Task stopped at its iteration limit before producing a final response.",
                 finalize_on_max_iterations=False,
@@ -985,6 +1003,7 @@ class SubagentManager:
             chat_id=f"{origin['channel']}:{origin['chat_id']}",
             content=announce_content,
             session_key_override=override,
+            session_generation=origin.get("session_generation"),
             require_existing_session=True,
             metadata=metadata,
         )
@@ -1059,9 +1078,11 @@ class SubagentManager:
             self._owns_exec_session_manager and self._exec_session_manager.has_pending_work
         )
 
-    def get_running_count_by_session(self, session_key: str) -> int:
-        """Return the number of currently running subagents for a session."""
+    def get_running_count_by_session(self, session_key: str, *, session_generation: str | None = None) -> int:
+        """Count running children, optionally restricted to one parent lifecycle."""
         return sum(
             1 for tid, task in self._running_tasks.items()
             if self._tasks[tid].status.owner == session_key and not task.done()
+            and (session_generation is None
+                 or self._tasks[tid].origin.get("session_generation") in (None, session_generation))
         )

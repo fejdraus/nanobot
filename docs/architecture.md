@@ -51,6 +51,8 @@ Main files:
 - feeds tool results back into the model;
 - stops when a final answer is produced or runtime limits are hit.
 
+The gateway, SDK, and classic CLI supply a `ContextBuilder` to `AgentLoop.from_config()`. The builder owns the prompt workspace and knows how to look up the medium’s reply format. `ModelRuntimeResolver` assembles the initial model and preset selection from configuration or a gateway provider snapshot. Direct `AgentLoop` callers supply the builder, resolver, session manager, tool registry and settings; the loop owns its run queues, locks, and execution lifecycle.
+
 MCP connections are application-owned infrastructure. Composition roots create an `MCPProvider`, share its `ToolRegistry` with `AgentLoop`, await `connect()` before use, and guarantee `aclose()` during shutdown; the loop does not manage that lifecycle. `AgentLoop.from_config()` therefore requires a caller-owned `ToolRegistry`; callers using MCP share it with their application-owned `MCPProvider`.
 
 Keep this split in mind when debugging. If a problem is about channel routing, session keys, workspace selection, or outbound delivery, start in `agent/loop.py`. If it is about provider calls, tool calls, streaming, or iteration limits, start in `agent/runner.py`.
@@ -133,7 +135,8 @@ Important files:
 | Tool area | Files |
 |---|---|
 | Tool base and schema | `nanobot/agent/tools/base.py`, `nanobot/agent/tools/schema.py` |
-| Discovery | `nanobot/agent/tools/registry.py` |
+| Discovery and plugin compatibility | `nanobot/agent/tools/loader.py` |
+| Registration and execution | `nanobot/agent/tools/registry.py` |
 | Shell execution | `nanobot/agent/tools/shell.py` |
 | Filesystem tools | `nanobot/agent/tools/filesystem.py` |
 | Web search/fetch | `nanobot/agent/tools/web.py` |
@@ -143,6 +146,8 @@ Important files:
 | Runtime self-inspection | `nanobot/agent/tools/self.py` |
 
 Tool behavior is part of the model contract. Keep user-visible tool names, schemas, and error messages stable unless a change is intentional.
+
+New tools should read per-call state with `current_request_context()` and return `ToolResult.error(...)` for failures. Do not store request state on a shared tool instance. The `set_context()` hook and the plain `"Error:"` failure prefix on tools loaded through `nanobot.tools` entry points are supported for older plugins; do not use them in new code.
 
 Before tool execution, arguments are validated against JSON Schema without coercion. Numeric strings and serialized nested objects or arrays are rejected when their JSON types do not match the schema; actionable tool errors let the model correct the call. MCP validation uses the server's original input schema, independently of provider-facing adaptations. Validation defaults to draft 2020-12, honors supported explicit dialects, and does not retrieve external references. The original tool-call arguments in history remain unchanged. JSON Schema integers include numbers such as 2.0; built-in tools adapt these validated values to Python integers where an index is required.
 
