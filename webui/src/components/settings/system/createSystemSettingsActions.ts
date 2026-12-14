@@ -29,6 +29,7 @@ import type {
   AutomationUpdatePayload,
   AutomationChatUpdate,
   McpOAuthFlowPayload,
+  McpPresetAction,
   McpPresetsPayload,
   NanobotFeatureInfo,
   NanobotFeaturesPayload,
@@ -90,7 +91,6 @@ export function createSystemSettingsActions({
     nanobotFeatureActionRef,
     setAutomationAction,
     setAutomationDialogError,
-    setAutomationPendingDelete,
     setAutomationPendingEdit,
     setAutomations,
     setAutomationsError,
@@ -227,21 +227,20 @@ export function createSystemSettingsActions({
     job: SessionAutomationJob,
   ) => {
     const key = `${action}:${job.id}`;
-    const reportError = action === "delete" ? setAutomationDialogError : setAutomationsError;
     setAutomationAction(key);
-    reportError(null);
+    setAutomationsError(null);
     if (action !== "run") state.setAutomationPreview({ id: job.id, apply: current => action === "delete" ? null : { ...current, enabled: action === "enable" } });
     try {
       const payload = await runAutomationAction(client, action, job.id);
       state.automationRevision.current++;
       setAutomations(payload);
-      if (action === "delete") setAutomationPendingDelete(null);
       if (action === "run") {
         window.setTimeout(() => void refreshAutomations(false), 1200);
         window.setTimeout(() => void refreshAutomations(false), 4000);
       }
     } catch (err) {
-      reportError(err instanceof Error ? err.message : String(err));
+      if (action === "delete") throw err;
+      setAutomationsError(err instanceof Error ? err.message : String(err));
     } finally {
       state.setAutomationPreview(null);
       setAutomationAction(null);
@@ -555,7 +554,7 @@ export function createSystemSettingsActions({
   };
 
   const handleMcpPresetAction = async (
-    action: "enable" | "disable" | "remove" | "test" | "reconnect" | "proxy",
+    action: McpPresetAction,
     name: string,
     values: Record<string, string> = {},
   ) => {

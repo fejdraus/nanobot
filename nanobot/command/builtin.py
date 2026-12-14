@@ -15,7 +15,11 @@ from loguru import logger
 
 from nanobot import __version__
 from nanobot.agent.model_presets import UnknownModelPresetError
-from nanobot.bus.events import INBOUND_META_MODEL_CONTROL, OutboundMessage
+from nanobot.bus.events import (
+    INBOUND_META_MODEL_CONTROL,
+    INBOUND_META_TRIGGER_CONTROL,
+    OutboundMessage,
+)
 from nanobot.bus.outbound_events import CommandLine
 from nanobot.command.results import command_reply, line, render
 from nanobot.command.router import CommandContext, CommandRouter, Handler
@@ -87,7 +91,7 @@ async def cmd_restart(ctx: CommandContext) -> OutboundMessage:
 async def cmd_status(ctx: CommandContext) -> OutboundMessage:
     """Build an outbound status message for a session."""
     loop = ctx.loop
-    session = ctx.session or await loop.sessions.state.get(ctx.key)
+    session = ctx.session or await loop.sessions.state.get_replay(ctx.key)
     runtime = ctx.runtime or await loop.runtime_for_session(session)
     last_usage = LLMUsage.from_dict(session.metadata.get("_last_usage"))
     snapshot = await loop.sessions.state.project_history(
@@ -134,11 +138,11 @@ async def cmd_new(ctx: CommandContext) -> OutboundMessage:
     loop = ctx.loop
     await loop._cancel_active_tasks(ctx.key)  # pyright: ignore[reportPrivateUsage]
     loop.discard_session_file_state(ctx.key)
-    session = ctx.session or await loop.sessions.state.get(ctx.key)
+    session = ctx.session or await loop.sessions.state.get_replay(ctx.key)
     snapshot = list(session.messages)
     archive_snapshot = None
     runtime = None
-    if session.last_archived < len(snapshot):
+    if session.last_archived < session.total_message_count:
         runtime = ctx.runtime or await loop.runtime_for_session(session)
         archive_snapshot = replace(
             session,
@@ -153,12 +157,13 @@ async def cmd_new(ctx: CommandContext) -> OutboundMessage:
             loop.schedule_background(
                 loop.consolidator.archive_session(  # pyright: ignore[reportUnknownMemberType]
                     archive_snapshot,
-                    archive_end=len(snapshot),
+                    archive_end=archive_snapshot.total_message_count,
                     runtime=runtime,
                 )
             )
 
     await shield_and_drain(reset_and_schedule_archive())
+    ctx.rebind_session_generation = True
     ctx.record_exchange = False
     return command_reply(ctx.msg, "/new", line("new.done"), outcome="session_reset")
 
@@ -166,7 +171,7 @@ async def cmd_new(ctx: CommandContext) -> OutboundMessage:
 async def cmd_compact(ctx: CommandContext) -> OutboundMessage | None:
     """Compact the current session without resetting the conversation."""
     loop = ctx.loop
-    session = ctx.session or await loop.sessions.state.get(ctx.key)
+    session = ctx.session or await loop.sessions.state.get_header(ctx.key)
     runtime = ctx.runtime or await loop.runtime_for_session(session)
     delivery = loop.turn_delivery_factory.create(ctx.msg, ctx.key)
 
@@ -211,7 +216,7 @@ async def cmd_model(ctx: CommandContext) -> OutboundMessage:
     parts: list[str | CommandLine]
     switched_preset = None
     if not name:
-        session = ctx.session or await loop.sessions.state.get(ctx.key)
+        session = ctx.session or await loop.sessions.state.get_header(ctx.key)
         try:
             runtime = await loop.runtime_for_session(session, recover_removed=False)
         except UnknownModelPresetError as exc:
@@ -426,13 +431,26 @@ async def cmd_pairing(ctx: CommandContext) -> OutboundMessage:
 async def cmd_skill(ctx: CommandContext) -> OutboundMessage:
     """List all enabled skills (name and description only)."""
     loop = ctx.loop
-    skills = loop.context.skills.list_skills(filter_unavailable=False)
-    if not skills:
-        return command_reply(ctx.msg, "/skill", line("skill.empty"))
-    return command_reply(ctx.msg, "/skill", line("skill.list", count=len(skills)), "", *(
-        line("skill.item", name=entry["name"], description=loop.context.skills.get_skill_description(entry["name"]))
-        for entry in skills
-    ))
+    session = ctx.session
+    if session is None and ctx.msg.channel == loop.workspace_scopes.scoped_channel:
+        session = await loop.sessions.state.read_header(ctx.key)
+
+    def list_reply() -> OutboundMessage:
+        scope = loop.workspace_scopes.for_turn(
+            channel=ctx.msg.channel, message_metadata=ctx.msg.metadata,
+            session_metadata=session.metadata if session else None,
+        )
+        loader = loop.context.skills
+        with loader.snapshot(scope.project_path):
+            skills = loader.list_skills(filter_unavailable=False)
+            if not skills:
+                return command_reply(ctx.msg, "/skill", line("skill.empty"))
+            return command_reply(ctx.msg, "/skill", line("skill.list", count=len(skills)), "", *(
+                line("skill.item", name=entry["name"], description=loader.get_skill_description(entry["name"]))
+                for entry in skills
+            ))
+
+    return await asyncio.to_thread(list_reply)
 
 
 async def cmd_trigger(ctx: CommandContext) -> OutboundMessage:
@@ -448,17 +466,23 @@ async def cmd_trigger(ctx: CommandContext) -> OutboundMessage:
     if store is None:
         store = LocalTriggerStore(loop.workspace)
 
-    trigger = store.create(
-        name=name,
-        channel=ctx.msg.channel,
-        chat_id=ctx.msg.chat_id,
-        session_key=ctx.key,
-        sender_id="trigger",
-        origin_metadata=dict(ctx.msg.metadata or {}),
-    )
+    try:
+        trigger = store.create(
+            name=name, channel=ctx.msg.channel, chat_id=ctx.msg.chat_id,
+            session_key=ctx.key, origin_metadata=ctx.msg.metadata,
+        )
+    except Exception:
+        logger.exception("Could not save local trigger in {}", store.root)
+        return command_reply(
+            ctx.msg, "/trigger", "Could not save the trigger. Check the gateway log and verify that "
+            "the workspace's triggers directory is writable, then retry.",
+        )
+    if ctx.msg.metadata.get(INBOUND_META_TRIGGER_CONTROL) is True:
+        ctx.record_exchange = False
+    command = store.command_for(trigger.id)
     return command_reply(ctx.msg, "/trigger", line("trigger.created", name=trigger.name),
-                         line("trigger.id", id=trigger.id), "", line("trigger.command"),
-                         f'nanobot trigger {trigger.id} "message"')
+                         line("trigger.id", id=trigger.id), "", line("trigger.command"), command,
+                         created_trigger={"id": trigger.id, "name": trigger.name, "command": command})
 
 
 def _help_parts(specs: tuple[BuiltinCommandSpec, ...]) -> list[CommandLine | str]:

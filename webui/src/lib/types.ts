@@ -5,7 +5,7 @@ type Role = "user" | "assistant" | "tool" | "system";
 
 /** "trace" rows are intermediate agent breadcrumbs (tool-call hints,
  * progress pings) that should not be rendered as conversational replies. */
-type MessageKind = "message" | "trace" | "compaction";
+type MessageKind = "message" | "trace" | "compaction" | "turn_stopped";
 
 export interface UIContextCompaction extends ContextCompaction {
   contextSnapshot?: ContextSnapshot;
@@ -113,6 +113,13 @@ export interface RetryStatus extends WireRetryStatus {
   next_retry_at?: number;
   turn_id?: string;
 }
+export interface TriggerCommandResultInfo {
+  id: string;
+  name: string;
+  command: string;
+}
+
+
 export interface UIMessage {
   id: string;
   role: Role;
@@ -128,6 +135,8 @@ export interface UIMessage {
   responseInputIds?: string[];
   kind?: MessageKind;
   isStreaming?: boolean;
+  /** The answer no longer accepts deltas, but keeps streaming presentation until turn end. */
+  answerClosed?: boolean;
   createdAt: number;
   /** For trace rows: each individual hint line, so consecutive hints can
    * render as a single collapsible group. */
@@ -145,6 +154,8 @@ export interface UIMessage {
   activityKind?: "model";
   /** Context-compaction lifecycle rendered as a standalone channel notice. */
   compaction?: UIContextCompaction;
+  /** Announce a newly received stop, never one restored from history. */
+  announceStop?: true;
   /** User turn: optimistic blob URLs for preview. Replay: placeholder chips. */
   images?: UIImage[];
   media?: UIMediaAttachment[];
@@ -308,7 +319,7 @@ export interface SessionAutomationJob {
       status: "ok" | "error" | "skipped" | string;
       duration_ms?: number;
       error?: string | null;
-      webui_session_key?: string | null; // null: external chat; absent: older host.
+      webui_session_key?: string | null; // null: external chat; absent: local_trigger or summary-only record.
     }>;
   };
   origin?: {
@@ -461,6 +472,8 @@ export interface ToolProgressEvent {
   version?: number;
   phase?: "start" | "end" | "error" | string;
   call_id?: string;
+  /** Shared identifier for concurrency-safe tool calls executed in the same parallel batch. */
+  batch_id?: string;
   name?: string;
   arguments?: unknown;
   result?: unknown;
@@ -520,20 +533,24 @@ export interface ActiveDialogueRow {
   unread: boolean;
   running: boolean;
   recovery: boolean;
+  pinned: boolean;
 }
 
 export interface ActiveDialogueIntent {
   viewed?: true;
   queued?: boolean;
   unread?: boolean;
+  pinned?: boolean;
 }
 
 export interface ChatSummary {
   archived?: boolean;
-  /** Server-side session key, e.g. ``websocket:abcd-...``. */
+  kind?: "channel";
+  channelPlatformEnabled?: boolean;
+  /** Canonical persisted key for HTTP, routing, and caches. */
   key: string;
-  /** Local channel + chat_id parts derived from ``key`` for convenience. */
   channel: string;
+  /** WebSocket address: native chat ID or a server-issued opaque channel alias. */
   chatId: string;
   createdAt: string | null;
   updatedAt: string | null;
@@ -679,7 +696,6 @@ export interface WebUIIngressLimits {
 }
 
 export type RuntimeSurface = "browser" | "native";
-type RestartBehavior = "none" | "nextTurn" | "engineRestart" | "appRestart";
 type SettingsApplyStatus =
   | "idle"
   | "pending"
@@ -720,6 +736,7 @@ interface ProviderModelInfo {
   reasoning_efforts?: string[];
   default_reasoning_effort?: string;
   supports_backend_search?: boolean;
+  supports_ultrafast?: boolean | null;
   api?: ModelAPIConfig | null;
 }
 
@@ -730,6 +747,7 @@ export interface ProviderModelsPayload {
     | "available"
     | "unsupported"
     | "not_configured"
+    | "auth_error"
     | "missing_api_base"
     | "error";
   catalog_kind:
@@ -746,6 +764,32 @@ export interface ProviderModelsPayload {
   model_count: number;
   message?: string | null;
   fetched_at?: number;
+}
+
+export interface ProviderConnectionTestRequest {
+  api?: ModelAPIConfig | null;
+  extraHeaders?: string;
+  extraQuery?: string;
+  provider: string;
+  apiKey?: string;
+  apiBase?: string;
+  use_proxy?: boolean;
+}
+
+export interface ProviderConnectionTestPayload {
+  verification?: "verified" | "reachable" | "unauthorized" | "forbidden" | "rateLimited" | "unsupported"
+    | "invalid" | "reenter" | "networkError" | "timeout" | "failed" | null;
+  provider: string;
+  status:
+    | "ok"
+    | "auth_error"
+    | "not_configured"
+    | "missing_api_base"
+    | "unsupported"
+    | "error";
+  ok: boolean;
+  model_count: number;
+  message?: string | null;
 }
 
 export interface ProviderOAuthAuthorizationRequired {
@@ -822,7 +866,6 @@ export interface SettingsPayload extends RestartState {
     status: SettingsApplyStatus;
     sections: string[];
   };
-  restart_behavior_by_section?: Record<string, RestartBehavior>;
   agent: {
     model: string;
     provider: string;
@@ -865,10 +908,6 @@ export interface SettingsPayload extends RestartState {
   image_fallback_configured?: boolean;
   /** Whether an actual legacy model configuration is available to convert. */
   model_configuration_migratable?: boolean;
-  /** Host can resolve the default request API for an unsaved model configuration. */
-  model_api_resolution_supported?: boolean;
-  provider_api_configuration_supported?: boolean;
-  model_request_overrides_supported?: boolean;
   created_model_preset?: string;
   created_provider?: string;
   providers: Array<{
@@ -877,13 +916,26 @@ export interface SettingsPayload extends RestartState {
     is_custom?: boolean;
     configured: boolean;
     auth_type?: "api_key" | "oauth";
+    is_inference_platform?: boolean;
+    endpoint_presets?: {
+      family?: string;
+      protocol?: string;
+      recommended?: boolean;
+      require_selection: boolean;
+      choices: Array<{
+        region: string;
+        plan: string;
+        api_base: string;
+        aliases: string[];
+      }>;
+    };
     api_key_required?: boolean;
+    connection_test_supported?: boolean;
     api_key_hint?: string | null;
     api_base?: string | null;
     default_api_base?: string | null;
     model_selectable?: boolean;
     model_catalog?: ProviderModelsPayload["catalog_kind"];
-    model_api_configurable?: boolean;
     /** Request formats allowed by this connection, or adapter formats when undeclared. */
     request_apis?: ProviderRequestAPI[];
     adapter_request_apis?: ProviderRequestAPI[];
@@ -1180,6 +1232,7 @@ export interface NanobotFeatureInfo {
   instances?: NanobotChannelInstanceInfo[];
     installed: boolean;
     requires_dependencies?: boolean;
+    dependencies?: string[];
     ready: boolean;
   status: "enabled" | "missing_dependency" | "not_enabled" | string;
   install_supported: boolean;
@@ -1311,6 +1364,13 @@ export interface McpServerIcon {
   theme?: "light" | "dark";
 }
 
+export interface AgentPluginSkillInfo {
+  name: string;
+  description: string;
+}
+
+export type McpPresetAction = "enable" | "disable" | "remove" | "test" | "reconnect" | "sign_out" | "proxy";
+
 export interface McpPresetInfo {
   icons?: McpServerIcon[];
   name: string;
@@ -1323,6 +1383,10 @@ export interface McpPresetInfo {
   use_proxy?: boolean;
   proxy_apply_status?: "applying" | "applied" | "failed";
   requires: string;
+  permissions?: string[];
+  plugin_skills?: AgentPluginSkillInfo[];
+  plugin_servers?: string[];
+  version?: string;
   note: string;
   install_supported: boolean;
   installed: boolean;
@@ -1337,6 +1401,7 @@ export interface McpPresetInfo {
   connection_summary: string;
   tool_count?: number;
   tool_names?: string[];
+  tool_descriptions?: Record<string, string>;
   checked_at?: string | null;
   error?: string | null;
   enabled_tools?: string[];
@@ -1397,6 +1462,7 @@ export interface McpPresetsPayload extends Partial<RestartState> {
     verification_failed?: string[];
     tool_count?: number;
     tool_names?: string[];
+    tool_descriptions?: Record<string, string>;
     checked_at?: string | null;
     error?: string | null;
   };
@@ -1595,7 +1661,7 @@ export type InboundEvent =
       chat_id: string;
       text: string;
       side_channel?: true;
-      command_result?: { command: "/model"; switched_preset: string };
+      command_result?: { command: "/model"; switched_preset: string } | { command: "/trigger"; trigger: TriggerCommandResultInfo };
       render_as?: "text";
       reply_to?: string;
       media?: string[];
@@ -1626,6 +1692,8 @@ export type InboundEvent =
       event: "delta";
       chat_id: string;
       text: string;
+      /** On attach, cumulative text from this sequence through turn_seq. */
+      text_from_seq?: number;
       stream_id?: string;
       /** Lightweight provenance for proactive streamed assistant messages. */
       source?: UIMessageSource;
@@ -1652,6 +1720,7 @@ export type InboundEvent =
       event: "reasoning_delta";
       chat_id: string;
       text: string;
+      text_from_seq?: number;
       stream_id?: string;
     } & InboundTurnMetadata)
   | ({
@@ -1832,7 +1901,6 @@ export interface PromptIndex {
 export interface WebuiThreadPersistedPayload {
   schemaVersion: number;
   sessionKey?: string;
-  savedAt?: string;
   /** Cheap server revision used for application-managed conditional revalidation. */
   revision?: string;
   /** Canonical transcript events projected by the same reducer as live events. */
@@ -1880,7 +1948,7 @@ export type Outbound =
       payload: Record<string, unknown>;
     }
   | { type: "fork_chat"; source_chat_id: string; before_user_index: number; title?: string; request_id?: string }
-  | { type: "attach"; chat_id: string }
+  | { type: "attach"; chat_id: string; include_streams?: true }
   | { type: "set_sidebar_state"; state: SidebarStatePayload }
   | { type: "get_active_dialogues" }
   | ({ type: "update_active_dialogue"; key: string } & ActiveDialogueIntent)

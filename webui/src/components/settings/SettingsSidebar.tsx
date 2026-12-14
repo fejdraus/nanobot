@@ -1,5 +1,6 @@
 import {
   AboutIcon,
+  Activity,
   AdvancedIcon,
   AppearanceIcon,
   Bell,
@@ -11,6 +12,7 @@ import {
   ModelsIcon,
   OverviewIcon,
   RestartIcon,
+  StopIcon,
   SystemIcon,
   type IconComponent,
 } from "@/icons";
@@ -24,6 +26,11 @@ import {
   SidebarSelectionHighlight,
 } from "@/components/SidebarSelectionHighlight";
 import { isCapabilitySection, type SettingsSectionKey } from "@/components/settings/contracts";
+import { SettingsSidebarSearch } from "@/components/settings/SettingsSidebarSearch";
+import type {
+  SettingsSearchDestination,
+  SettingsSearchItem,
+} from "@/components/settings/settings-search-index";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -39,6 +46,7 @@ const SIDEBAR_ROW = "touch-target flex h-9 w-full items-center justify-start gap
 
 const SETTINGS_NAV_ITEMS: Array<{ key: SettingsSectionKey; icon: IconComponent; fallback: string }> = [
   { key: "overview", icon: OverviewIcon, fallback: "Overview" },
+  { key: "usage", icon: Activity, fallback: "Usage" },
   { key: "appearance", icon: AppearanceIcon, fallback: "Appearance" },
   { key: "notifications", icon: Bell, fallback: "Notifications" },
   { key: "models", icon: ModelsIcon, fallback: "Models" },
@@ -60,7 +68,12 @@ interface SettingsSidebarProps {
   activeSection: SettingsSectionKey;
   onSelectSection: (section: SettingsSectionKey) => void;
   onBackToChat: () => void;
+  searchItems?: readonly SettingsSearchItem[];
+  onSelectSearchDestination?: (destination: SettingsSearchDestination) => void;
+  onSearchEnglishLoaded?: () => void;
   onLogout?: () => void;
+  onStopInstance?: (trigger: HTMLButtonElement) => void;
+  stopDisabled?: boolean;
   hostChromeInset?: boolean;
   onRestart?: () => void;
   isRestarting?: boolean;
@@ -75,7 +88,12 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
     activeSection,
     onSelectSection,
     onBackToChat,
+    searchItems,
+    onSelectSearchDestination,
+    onSearchEnglishLoaded,
     onLogout,
+    onStopInstance,
+    stopDisabled,
     hostChromeInset,
     onRestart,
     isRestarting,
@@ -110,18 +128,29 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
         hostChromeInset ? "pt-10 lg:pt-[4.75rem]" : "pt-4 lg:pt-10",
       )}
     >
-      {!hideBackButton ? (
-        <button
-          type="button"
-          onClick={onBackToChat}
-          aria-label={t("settings.backToChat")}
-          className={cn(
-            "touch-target mb-2 inline-flex h-9 w-9 items-center justify-center rounded-xl text-ui text-sidebar-content transition-colors duration-150 motion-reduce:transition-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-ring hover:text-foreground lg:mb-3",
-            hostChromeInset && "-ml-1",
-          )}
-        >
-          <ChevronLeft className="h-4 w-4" aria-hidden />
-        </button>
+      {!hideBackButton || (searchItems && onSelectSearchDestination) ? (
+        <div className="mb-2 flex items-center gap-1 lg:mb-2.5">
+          {!hideBackButton ? (
+            <button
+              type="button"
+              onClick={onBackToChat}
+              aria-label={t("settings.backToChat")}
+              className={cn(
+                "touch-target inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ui text-sidebar-content transition-colors duration-150 motion-reduce:transition-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-ring hover:text-foreground",
+                hostChromeInset && "-ml-1",
+              )}
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+            </button>
+          ) : null}
+          {searchItems && onSelectSearchDestination ? (
+            <SettingsSidebarSearch
+              items={searchItems}
+              onSelect={onSelectSearchDestination}
+              onEnglishLoaded={onSearchEnglishLoaded}
+            />
+          ) : null}
+        </div>
       ) : null}
 
       <nav
@@ -163,30 +192,30 @@ export function SettingsSidebar(props: SettingsSidebarProps) {
 
       <div className="mt-4 grid gap-1 border-t border-border/35 pt-4 dark:border-white/[0.06]">
         {onRestart ? (
-          <>
-            {restartPending ? (
-              <p id="settings-restart-status" role="status" className="sr-only">
-                {t("settings.status.savedRestartApply")}
-              </p>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={onRestart}
-              disabled={isRestarting}
-              aria-describedby={restartPending ? "settings-restart-status" : undefined}
-              className={cn(SIDEBAR_ROW, "settings-hover",
-                restartPending && !isRestarting
-                  ? "settings-restart-pending text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
-                  : "text-sidebar-content hover:text-foreground")}
-            >
-              {isRestarting ? <LoadingRing className="h-4 w-4" />
-                : <RestartIcon className="h-4 w-4" aria-hidden />}
-              <span>{restartLabel}</span>
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={onRestart}
+            disabled={isRestarting}
+            aria-describedby={restartPending ? "settings-restart-status" : undefined}
+            className={cn(SIDEBAR_ROW, "settings-hover",
+              restartPending && !isRestarting
+                ? "settings-restart-pending text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
+                : "text-sidebar-content hover:text-foreground")}
+          >
+            {isRestarting ? <LoadingRing className="h-4 w-4" />
+              : <RestartIcon className="h-4 w-4" aria-hidden />}
+            <span>{restartLabel}</span>
+          </Button>
         ) : null}
-        {onLogout && !hostChromeInset ? (
+        {onStopInstance ? (
+          <Button type="button" variant="ghost" onClick={(event) => onStopInstance(event.currentTarget)} disabled={stopDisabled}
+            className={cn(SIDEBAR_ROW, "text-sidebar-content hover:bg-destructive/10 hover:text-destructive")}>
+            <StopIcon className="h-4 w-4" aria-hidden />
+            <span>{t("app.system.stopInstance")}</span>
+          </Button>
+        ) : null}
+        {onLogout ? (
           <Button
             type="button"
             variant="ghost"
@@ -210,6 +239,12 @@ function MobileSettingsNavigation({
   restartLabel,
   onSelectSection,
   onBackToChat,
+  searchItems,
+  onSelectSearchDestination,
+  onSearchEnglishLoaded,
+  onLogout,
+  onStopInstance,
+  stopDisabled,
   hostChromeInset,
   onRestart,
   isRestarting,
@@ -224,7 +259,9 @@ function MobileSettingsNavigation({
   const { t } = useTranslation();
   const hostNavigation = useContext(HostNavigationContext);
   const [open, setOpen] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const restart = () => { setOpen(false); onRestart?.(); };
+  const logout = () => { setOpen(false); onLogout?.(); };
   const restartTone = restartPending && !isRestarting
     ? "text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
     : "text-muted-foreground hover:text-foreground";
@@ -244,7 +281,14 @@ function MobileSettingsNavigation({
     <aside className={cn("shrink-0 bg-settings-canvas",
       hostChromeInset ? "pt-10" : "pt-[env(safe-area-inset-top)]")}
     >
-      <div className="grid h-11 grid-cols-[2.25rem_minmax(0,1fr)_2.25rem] items-center px-3">
+      <div
+        className={cn(
+          "grid h-11 items-center px-3",
+          searchItems && onSelectSearchDestination && !hideHostSwitcher && hostNavigation
+            ? "grid-cols-[4.75rem_minmax(0,1fr)_4.75rem]"
+            : "grid-cols-[2.25rem_minmax(0,1fr)_2.25rem]",
+        )}
+      >
         {!hideBackButton ? (
           <Button size="icon" type="button" variant="ghost" onClick={onBackToChat}
             aria-label={t("settings.backToChat")}
@@ -255,7 +299,7 @@ function MobileSettingsNavigation({
         ) : <span aria-hidden />}
         <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost"
+            <Button ref={menuTrigger} type="button" variant="ghost"
               aria-label={`${t("settings.sidebar.title")}: ${activeLabel}`}
               className="h-9 min-w-0 max-w-full justify-self-center gap-1.5 px-2.5 text-[14.5px] font-medium"
             >
@@ -284,15 +328,43 @@ function MobileSettingsNavigation({
                 </DropdownMenuItem>
               );
             })}
-            {onRestart ? <>
-              <DropdownMenuSeparator />
+            {onRestart || onStopInstance || onLogout ? <DropdownMenuSeparator /> : null}
+            {onRestart ? (
               <DropdownMenuItem disabled={isRestarting} onSelect={restart}
                 className={cn("min-h-11 gap-3 text-sm font-normal", restartTone)}
               >{restartIcon}{restartLabel}</DropdownMenuItem>
-            </> : null}
+            ) : null}
+            {onStopInstance ? (
+              <DropdownMenuItem disabled={stopDisabled} onSelect={() => {
+                setOpen(false);
+                if (menuTrigger.current) onStopInstance(menuTrigger.current);
+              }}
+                className="min-h-11 gap-3 text-sm font-normal text-sidebar-content focus:bg-destructive/10 focus:text-destructive">
+                <StopIcon className="h-4 w-4" aria-hidden />
+                <span>{t("app.system.stopInstance")}</span>
+              </DropdownMenuItem>
+            ) : null}
+            {onLogout ? (
+              <DropdownMenuItem onSelect={logout}
+                className="min-h-11 gap-3 text-sm font-normal text-sidebar-content hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive"
+              >
+                <LogOut className="h-4 w-4" aria-hidden />
+                <span>{t("app.account.logout")}</span>
+              </DropdownMenuItem>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
-        {!hideHostSwitcher && hostNavigation && <HostSwitcher collapsed />}
+        <div className="flex items-center justify-end gap-1">
+          {searchItems && onSelectSearchDestination ? (
+            <SettingsSidebarSearch
+              mobile
+              items={searchItems}
+              onSelect={onSelectSearchDestination}
+              onEnglishLoaded={onSearchEnglishLoaded}
+            />
+          ) : null}
+          {!hideHostSwitcher && hostNavigation && <HostSwitcher collapsed />}
+        </div>
       </div>
       {onRestart && (restartPending || isRestarting) ? (
         <div className="flex min-h-11 items-center justify-between gap-2 px-4 pb-1">

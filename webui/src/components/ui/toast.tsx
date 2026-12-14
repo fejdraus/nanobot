@@ -1,7 +1,13 @@
-import { Check, ChevronDown, Trash2, TriangleAlert } from "@/icons";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Check, ChevronDown, Info, Trash2, TriangleAlert, type IconComponent } from "@/icons";
+import { Children, createContext, isValidElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+
+import { motion } from "motion/react";
+import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
+import { MOTION_SPRINGS } from "@/components/ui/motion-presets";
+import { BlurMorph } from "@/components/ui/motion-primitives";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useThreadVisibility } from "@/hooks/useThreadVisibility";
 import "./toast.css";
@@ -18,12 +24,16 @@ type ToastAction = {
   label: string;
   run: () => void | ToastNotice;
   tone?: "default" | "destructive";
+  disabled?: boolean;
 };
 
 export type ToastNotice = {
+  statusId?: string;
+  icon?: IconComponent | ReactElement;
+  iconClassName?: string;
   message: string;
   detail?: string;
-  tone: "success" | "error" | "pending";
+  tone: "success" | "error" | "pending" | "info";
   dedupeKey?: string;
   persistent?: boolean;
   details?: {
@@ -43,43 +53,102 @@ type ToastEntry = ToastNotice & { id: number; step: number };
 const ToastContext = createContext<((notice: ToastNotice) => ToastController) | null>(null);
 export const useToast = () => useContext(ToastContext);
 
-const ToastHostContext = createContext<{ collisionBoundary: HTMLElement | null; unavailable: boolean }>({ collisionBoundary: null, unavailable: false });
+const ToastHostContext = createContext<{ collisionBoundary: HTMLElement | null; unavailable: boolean; modalTrapped?: boolean }>({ collisionBoundary: null, unavailable: false });
 const LocalToastEntries = createContext<ReactNode>(null);
 type LocalSurface = "thread" | "preview" | "catalog";
+export type ToastSurface = LocalSurface | "global" | "settings-restart";
 
-function ToastViewport({ children, surface = "global" }: { children: ReactNode; surface?: LocalSurface | "global" }) {
-  const local = surface !== "global";
+function hasActiveModalDialog(doc: Document): boolean {
+  for (const node of doc.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')) {
+    if (node.dataset.state !== "closed" && !node.closest('[data-aria-hidden="true"], [inert], [hidden], [data-radix-popper-content-wrapper]')
+      && (!node.closest("#root") || node.closest("[data-dialog-backdrop]"))) return true;
+  }
+  return false;
+}
+
+export function ToastViewport({ children, surface = "global" }: { children: ReactNode; surface?: ToastSurface }) {
+  const local = surface !== "global" && surface !== "settings-restart";
   const threadVisible = useThreadVisibility();
-  const [hostHidden, setHostHidden] = useState(false);
-  const unavailable = hostHidden || (local && !threadVisible);
-  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
+  const [state, setState] = useState({ hidden: false, modalTrapped: false });
+  const unavailable = state.hidden || (local && !threadVisible);
+  const hostEl = !anchor || !local ? null
+    : surface === "catalog" ? (anchor.closest<HTMLElement>('[role="dialog"]') ?? anchor.parentElement) : anchor.parentElement;
+  const [frame, setFrame] = useState<{ left: number; right: number; "--toast-host-top"?: string }>();
+  const hasContent = Children.toArray(children).length > 0;
   const host = useMemo(() => ({
-    collisionBoundary: local ? viewport?.parentElement ?? null : null,
+    collisionBoundary: local && surface !== "catalog" ? hostEl : null,
     unavailable,
-  }), [local, viewport, unavailable]);
+    modalTrapped: state.modalTrapped,
+  }), [local, surface, hostEl, unavailable, state.modalTrapped]);
   useLayoutEffect(() => {
-    const visibilityTree: HTMLElement[] = [];
-    if (!viewport) return;
-    for (let node: HTMLElement | null = viewport; node; node = node.parentElement) visibilityTree.push(node);
-    // Radix dialogs/sheets hide the surrounding tree; inactive remote hosts are inert.
-    const update = () => setHostHidden(document.visibilityState === "hidden" || visibilityTree.some((node) => (
-      node.getAttribute("aria-hidden") === "true" || node.hasAttribute("inert")
-    )));
-    const observer = new MutationObserver(update);
-    for (const node of visibilityTree) observer.observe(node, { attributeFilter: ["aria-hidden", "inert"] });
-    document.addEventListener("visibilitychange", update);
-    update();
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
+    if (!anchor) return;
+    const doc = anchor.ownerDocument;
+    const topbar = hasContent ? doc.querySelector<HTMLElement>("[data-workspace-topbar]") : null;
+    const ancestors: HTMLElement[] = [];
+    for (let node = anchor.parentElement; node; node = node.parentElement) ancestors.push(node);
+    const update = () => {
+      const inactive = doc.visibilityState === "hidden" || ancestors.some((node) => (
+        node.hasAttribute("inert") || node.hasAttribute("hidden") || node.classList.contains("hidden")
+        || (node.getAttribute("aria-hidden") === "true" && !node.hasAttribute("data-aria-hidden"))
+      ));
+      const modalCovered = [anchor, ...ancestors].some((node) => node.getAttribute("data-aria-hidden") === "true")
+        && hasActiveModalDialog(doc);
+      // Mobile menus open in the toast lane. Pause Undo until the menu closes.
+      const menuOpen = topbar?.dataset.workspaceTopbar === "mobile"
+        && !!topbar.querySelector('[aria-haspopup="menu"][aria-expanded="true"]');
+      const hidden = inactive || (local && modalCovered) || menuOpen;
+      setState((prev) => (prev.hidden === hidden && prev.modalTrapped === modalCovered ? prev : { hidden, modalTrapped: modalCovered }));
     };
-  }, [viewport]);
+    const observer = new MutationObserver(update);
+    observer.observe(anchor, { attributeFilter: ["data-aria-hidden"] });
+    if (topbar) observer.observe(topbar, { subtree: true, attributeFilter: ["aria-expanded", "data-workspace-topbar"] });
+    for (const node of ancestors) observer.observe(node, { attributeFilter: ["aria-hidden", "data-aria-hidden", "inert", "hidden", "class"] });
+    if (doc.body) observer.observe(doc.body, { childList: true });
+    doc.addEventListener("visibilitychange", update);
+    update();
+    return () => { observer.disconnect(); doc.removeEventListener("visibilitychange", update); };
+  }, [anchor, surface, hasContent]);
+  useLayoutEffect(() => {
+    if (!hostEl || !hasContent || unavailable) { setFrame(undefined); return; }
+    const doc = hostEl.ownerDocument;
+    const update = () => {
+      const rect = hostEl.getBoundingClientRect();
+      const vw = doc.documentElement.clientWidth || window.innerWidth;
+      if (rect.width <= 0 || vw <= 24) { setFrame(undefined); return; }
+      const left = Math.min(Math.max(12, Math.round(rect.left + 12)), vw - 12);
+      const right = Math.max(12, vw - Math.max(left, Math.min(vw - 12, Math.round(rect.right - 12))));
+      const top = surface === "catalog" || rect.top <= 0 ? undefined : `${Math.round(rect.top + 12)}px`;
+      setFrame((prev) => prev?.left === left && prev.right === right && prev["--toast-host-top"] === top
+        ? prev : { left, right, "--toast-host-top": top });
+    };
+    update();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    ro?.observe(hostEl); ro?.observe(doc.documentElement);
+    window.addEventListener("resize", update);
+    doc.addEventListener("scroll", update, true);
+    hostEl.addEventListener("transitionend", update);
+    hostEl.addEventListener("animationend", update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", update);
+      doc.removeEventListener("scroll", update, true);
+      hostEl.removeEventListener("transitionend", update);
+      hostEl.removeEventListener("animationend", update);
+    };
+  }, [hostEl, surface, hasContent, unavailable]);
+  const body = anchor?.ownerDocument.body ?? (typeof document !== "undefined" ? document.body : null);
+  const stopOutsideDismiss = (event: { nativeEvent: Event }) => event.nativeEvent.stopPropagation();
   return <ToastHostContext.Provider value={host}>
-    <div ref={setViewport} data-toast-viewport={surface}
-      className={`pointer-events-none inset-x-3 z-50 mx-auto flex max-w-[min(calc(100vw-1.5rem),36rem)] flex-col items-center gap-2 ${local && surface !== "catalog" ? "absolute top-3" : "fixed top-[calc(0.75rem+env(safe-area-inset-top))] [.native-host_&]:top-12"}`}
-      style={unavailable ? { visibility: "hidden" } : undefined}>
-      {children}
-    </div>
+    <span ref={setAnchor} data-toast-anchor={surface} hidden aria-hidden="true" />
+    {body && createPortal(
+      <div data-toast-viewport={surface} aria-live="polite" onPointerDown={stopOutsideDismiss} onFocus={stopOutsideDismiss}
+        className="pointer-events-none fixed inset-x-3 z-[90] mx-auto flex max-w-[min(calc(100vw-1.5rem),36rem)] flex-col items-center gap-2"
+        style={unavailable ? { ...frame, visibility: "hidden" } : frame}>
+        {children}
+      </div>,
+      body,
+    )}
   </ToastHostContext.Provider>;
 }
 
@@ -106,20 +175,23 @@ function ToastCard({ notice, step, paused, unavailable, onAction, onSecondaryAct
   onFocusChange?: (focused: boolean) => void;
 }) {
   const { collisionBoundary } = useContext(ToastHostContext);
-  const { message, detail, tone, persistent, details, action, secondaryAction } = notice;
+  const { statusId, icon, iconClassName, message, detail, tone, persistent, details, action, secondaryAction } = notice;
   const [detailsOpen, setDetailsOpen] = useState(false);
   useEffect(() => {
     if (!details || unavailable) setDetailsOpen(false);
   }, [details, unavailable]);
-  const Icon = tone === "error" ? TriangleAlert : tone === "pending" ? Trash2 : Check;
+  const customIcon = isValidElement(icon) ? icon : null;
+  const Icon: IconComponent = !icon || isValidElement(icon)
+    ? (tone === "error" ? TriangleAlert : tone === "pending" ? Trash2 : tone === "info" ? Info : Check)
+    : icon as IconComponent;
   const hasActions = Boolean(action || secondaryAction);
   const interactive = Boolean(hasActions || details);
-  const recoveryPair = persistent && tone === "error" && !details && action && secondaryAction;
+  const recoveryPair = persistent && !details && action && secondaryAction;
   return (
     <Popover open={Boolean(details) && detailsOpen} onOpenChange={setDetailsOpen}>
       <PopoverAnchor asChild>
         <div
-          className={`toast-card isolate relative flex min-h-10 max-w-full items-center gap-2 ${interactive ? "py-1 pl-3.5 pr-1.5" : "px-3.5 py-1"}${interactive ? " pointer-events-auto" : ""}`}
+          className={`toast-card isolate relative flex min-h-10 max-w-full items-center gap-2 ${interactive ? "py-1 ps-3.5 pe-1.5" : "py-1 ps-3 pe-4"}${interactive ? " pointer-events-auto" : ""}`}
           style={{
             "--toast-duration": `${toastDurationMs(notice)}ms`,
             "--toast-play-state": paused ? "paused" : "running",
@@ -131,10 +203,14 @@ function ToastCard({ notice, step, paused, unavailable, onAction, onSecondaryAct
           data-toast-tone={tone}
           data-toast-timed={persistent ? "false" : "true"}
         >
-          <Icon aria-hidden="true" size={15} className="shrink-0" />
-          <div role={tone === "error" ? "alert" : "status"} className="min-w-0 truncate text-sm leading-5">
-            <span className={detail ? "text-muted-foreground" : "font-medium"}>{message}</span>
-            {detail && <><span className="inline-block w-1.5"> </span><span className="font-medium">{detail}</span></>}
+          <BlurMorph contentKey={`${tone}-${step}`} variant="icon" className="shrink-0">
+            {customIcon ?? <Icon aria-hidden="true" size={15} className={`shrink-0${iconClassName ? ` ${iconClassName}` : ""}`} />}
+          </BlurMorph>
+          <div id={statusId} role={tone === "error" ? "alert" : "status"} className="min-w-0 truncate text-sm leading-5">
+            <span key={step} className={step > 0 ? "toast-step-update" : undefined}>
+              <span className={detail ? "text-muted-foreground" : "font-medium"}>{message}</span>
+              {detail && <><span className="inline-block w-1.5"> </span><span className="font-medium">{detail}</span></>}
+            </span>
           </div>
           {details && (
             <PopoverTrigger asChild>
@@ -142,11 +218,11 @@ function ToastCard({ notice, step, paused, unavailable, onAction, onSecondaryAct
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 shrink-0 gap-1 rounded-full bg-muted/65 px-2.5 text-sm font-medium leading-5 tabular-nums text-foreground/85 hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
+                className="h-7 shrink-0 gap-1 rounded-full bg-muted/65 ps-3 pe-2 text-sm font-medium leading-5 tabular-nums text-foreground/85 hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
               >
                 <span>{details.label}</span>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ${detailsOpen ? "rotate-180" : ""}`}
+                  className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none ${detailsOpen ? "rotate-180" : ""}`}
                   aria-hidden="true"
                 />
               </Button>
@@ -156,7 +232,7 @@ function ToastCard({ notice, step, paused, unavailable, onAction, onSecondaryAct
             <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border/80" />
           )}
           {hasActions && (
-            <div className={`flex shrink-0 items-center${details ? "" : " -ms-1"} ${recoveryPair ? "toast-recovery-actions" : "gap-0.5"}`}>
+            <div className={`flex max-w-full shrink-0 flex-wrap items-center justify-end${details ? "" : " -ms-1"} ${recoveryPair ? "toast-recovery-actions" : "gap-0.5"}`}>
               {secondaryAction && (
                 <Button
                   key={`secondary-${step}`}
@@ -164,7 +240,7 @@ function ToastCard({ notice, step, paused, unavailable, onAction, onSecondaryAct
                   variant="ghost"
                   size="sm"
                   onClick={onSecondaryAction}
-                  className="h-7 shrink-0 rounded-full px-2.5 text-sm leading-5 text-muted-foreground hover:text-foreground"
+                  className="h-auto min-h-7 max-w-full shrink-0 whitespace-normal rounded-full px-3 py-1 text-left text-sm leading-5 text-muted-foreground hover:text-foreground"
                 >
                   {secondaryAction.label}
                 </Button>
@@ -175,10 +251,11 @@ function ToastCard({ notice, step, paused, unavailable, onAction, onSecondaryAct
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={action.disabled}
                   onClick={onAction}
                   className={action.tone === "destructive"
-                    ? "h-7 shrink-0 rounded-full px-2.5 text-sm font-medium leading-5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    : "h-7 shrink-0 rounded-full px-2.5 text-sm font-medium leading-5 text-content-link hover:text-content-link-hover"}
+                    ? "h-auto min-h-7 max-w-full shrink-0 whitespace-normal rounded-full px-3 py-1 text-left text-sm font-medium leading-5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    : "h-auto min-h-7 max-w-full shrink-0 whitespace-normal rounded-full px-3 py-1 text-left text-sm font-medium leading-5 text-content-link hover:text-content-link-hover"}
                 >
                   {action.label}
                 </Button>
@@ -189,12 +266,15 @@ function ToastCard({ notice, step, paused, unavailable, onAction, onSecondaryAct
       </PopoverAnchor>
       {details && (
         <PopoverContent
+          portalContainer={typeof document !== "undefined" ? document.body : null}
+          onPointerDown={(event) => event.nativeEvent.stopPropagation()}
+          onFocus={(event) => event.nativeEvent.stopPropagation()}
           align="center"
           side="bottom"
           sideOffset={8}
           collisionBoundary={collisionBoundary}
           style={collisionBoundary ? { minWidth: 0, maxWidth: "var(--radix-popover-content-available-width)" } : undefined}
-          className="w-[var(--radix-popover-trigger-width)] min-w-[min(calc(100vw-1.5rem),21rem)] max-w-[calc(100vw-1.5rem)] rounded-panel border border-border bg-popover p-0 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_32px_-10px_rgb(0_0_0/0.18)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.2),0_14px_34px_-8px_rgb(0_0_0/0.48)]"
+          className="z-[90] w-[var(--radix-popover-trigger-width)] min-w-[min(calc(100vw-1.5rem),21rem)] max-w-[calc(100vw-1.5rem)] rounded-panel border border-border bg-popover p-0 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_32px_-10px_rgb(0_0_0/0.18)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.2),0_14px_34px_-8px_rgb(0_0_0/0.48)]"
         >
           {details.render()}
         </PopoverContent>
@@ -211,11 +291,13 @@ function TimedToast({ entry, finish, update, dismiss }: {
   update: (entry: ToastEntry, next: ToastNotice) => void;
   dismiss: (entry: ToastEntry) => void;
 }) {
-  const { unavailable } = useContext(ToastHostContext);
+  const { unavailable, modalTrapped } = useContext(ToastHostContext);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const persistent = Boolean(entry.persistent);
-  const paused = persistent || unavailable || hovered || focused;
+  const { t } = useTranslation();
+  const persistent = entry.tone === "error" || Boolean(entry.persistent);
+  const secondaryAction = entry.secondaryAction ?? (entry.tone === "error" ? { label: t("common.dismiss") } : undefined);
+  const paused = persistent || unavailable || (Boolean(entry.action) && Boolean(modalTrapped)) || hovered || focused;
   const remaining = useRef(toastDurationMs(entry));
   useLayoutEffect(() => {
     setHovered(false);
@@ -242,7 +324,7 @@ function TimedToast({ entry, finish, update, dismiss }: {
   }), [dismiss, entry, update]);
 
   const details = entry.details && { label: entry.details.label, render: () => entry.details?.render(controller) };
-  return <ToastCard notice={{ ...entry, details }} step={entry.step} paused={paused} unavailable={unavailable}
+  return <ToastCard notice={{ ...entry, persistent, details, secondaryAction }} step={entry.step} paused={paused} unavailable={unavailable}
     onAction={() => finish(entry, "action")}
     onSecondaryAction={() => finish(entry, "secondary")}
     onHoverChange={!persistent && entry.action ? setHovered : undefined}
@@ -250,13 +332,21 @@ function TimedToast({ entry, finish, update, dismiss }: {
 }
 
 /** A state-owned decision: it leaves the viewport when its owner unmounts, never on a timer. */
-export function PersistentToast({ details, ...notice }: Pick<ToastNotice, "message" | "tone" | "action" | "secondaryAction"> & {
+export function PersistentToast({ details, ...notice }: Pick<ToastNotice, "statusId" | "icon" | "iconClassName" | "message" | "detail" | "tone" | "action" | "secondaryAction"> & {
   details?: { label: string; content: ReactNode };
 }) {
   const { unavailable } = useContext(ToastHostContext);
   return <ToastCard notice={{ ...notice, persistent: true, details: details && { label: details.label, render: () => details.content } }}
     step={0} paused unavailable={unavailable}
     onAction={() => notice.action?.run()} onSecondaryAction={() => notice.secondaryAction?.run?.()} />;
+}
+
+// Repeated plain errors need only one alert. Recovery callbacks need an explicit
+// identity; never merge time-limited Undo or notices with expiry side effects.
+function canCoalesce(notice: ToastNotice) {
+  if (notice.onExpire) return false;
+  if (notice.dedupeKey) return notice.tone === "error" || !notice.action || notice.persistent;
+  return notice.tone === "error" && !notice.action && !notice.secondaryAction && !notice.details;
 }
 
 export function ToastProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string | null }) {
@@ -277,9 +367,11 @@ export function ToastProvider({ children, scopeKey }: { children: ReactNode; sco
     publish();
   }, [live]);
   const show = useCallback((notice: ToastNotice): ToastController => {
-    if (notice.dedupeKey && !notice.onExpire && (!notice.action || notice.persistent)) {
+    if (canCoalesce(notice)) {
       for (const [id, entry] of live) {
-        if (entry.dedupeKey === notice.dedupeKey && !entry.onExpire && (!entry.action || entry.persistent)) live.delete(id);
+        if (!canCoalesce(entry)) continue;
+        if (notice.dedupeKey ? entry.dedupeKey === notice.dedupeKey
+          : !entry.dedupeKey && entry.message === notice.message && entry.detail === notice.detail) live.delete(id);
       }
     }
     const entry = { ...notice, id: ++nextId.current, step: 0 };
@@ -305,7 +397,14 @@ export function ToastProvider({ children, scopeKey }: { children: ReactNode; sco
     else if (reason === "expired") current.onExpire?.();
   }, [live]);
   const cards = [...live.values()].map((entry) => (
-    <TimedToast key={entry.id} entry={entry} finish={finish} update={update} dismiss={dismiss} />
+    <motion.div
+      key={entry.id}
+      layout="position"
+      transition={MOTION_SPRINGS.smooth}
+      className="max-w-full"
+    >
+      <TimedToast entry={entry} finish={finish} update={update} dismiss={dismiss} />
+    </motion.div>
   ));
   return <ToastContext.Provider value={show}>
     {scopeKey === undefined ? <>{children}<ToastViewport>{cards}</ToastViewport></>

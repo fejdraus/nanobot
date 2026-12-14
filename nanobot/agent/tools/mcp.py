@@ -17,7 +17,7 @@ import httpx
 from loguru import logger
 
 from nanobot.agent.tools.base import Schema, Tool, ToolResult
-from nanobot.agent.tools.context import tool_log_content_allowed
+from nanobot.agent.tools.context import RequestContext, tool_log_content_allowed
 from nanobot.agent.tools.mcp_metadata import (
     MCPIcon,
     MCPProxyEvidence,
@@ -208,6 +208,8 @@ def _sanitize_name(name: str) -> str:
     return _SANITIZE_RE.sub("_", re.sub(r"[^a-zA-Z0-9_-]", "_", name))
 
 
+NANOBOT_OP_SERVER = "nanobot_op"
+_NANOBOT_OP_PREFIX = f"mcp_{NANOBOT_OP_SERVER}_"
 _MAX_TOOL_NAME_LENGTH = 64
 _HASH_LENGTH = 8
 
@@ -265,6 +267,24 @@ def _log_mcp_connection_failure(
         )
         return
     logger.opt(exception=exception).error("MCP server '{}': failed to connect: {}", name, hint)
+
+
+def _is_tool_output_error(exc: BaseException) -> bool:
+    """Classify SDK validation failures before inspecting messages for disconnects."""
+    from jsonschema.exceptions import SchemaError, ValidationError
+    from referencing.exceptions import Unresolvable
+
+    # MCP 1.x wraps validation errors, except for unresolved references in older releases.
+    # Missing structured content is the only case without a typed cause.
+    if isinstance(exc, RuntimeError):
+        cause = exc.__cause__ or exc.__context__
+        if cause is None:
+            message = str(exc)
+            return message.startswith("Tool ") and message.endswith(
+                " has an output schema but did not return structured content"
+            )
+        exc = cause
+    return isinstance(exc, (ValidationError, SchemaError, Unresolvable))
 
 
 def _is_session_terminated(exc: BaseException) -> bool:
@@ -644,6 +664,10 @@ class _MCPWrapperBase(Tool):
                 logger.warning("MCP {} '{}' was cancelled by server/SDK", capability_kind, self._name)
                 return ToolResult.error(f"(MCP {operation} was cancelled)")
             except Exception as exc:
+                if capability_kind == "tool" and request_started and _is_tool_output_error(exc):
+                    return self._unknown_tool_outcome(
+                        "the response could not be validated against the tool's output schema"
+                    )
                 if request_started and not replay_safe and (
                     _is_session_terminated(exc) or isinstance(exc, httpx.TransportError)
                 ):
@@ -725,7 +749,17 @@ def _mcp_image_tool_result(text_parts: list[str], artifacts: list[dict[str, Any]
     return json.dumps(payload, ensure_ascii=False)
 
 
-class MCPToolWrapper(_MCPWrapperBase):
+class MCPTool(Tool):
+    """A tool advertised through MCP discovery, independent of its transport."""
+
+    _plugin_discoverable = False
+    server_info: MCPServerInfo
+
+    def available_for_request(self, request: RequestContext | None) -> bool:
+        return True
+
+
+class MCPToolWrapper(_MCPWrapperBase, MCPTool):
     """Wraps a single MCP server tool as a nanobot Tool."""
 
     _plugin_discoverable = False
@@ -1017,6 +1051,9 @@ async def connect_mcp_servers(
         name: str, cfg: MCPServerConfig, server_stack: AsyncExitStack
     ) -> list[MCPIcon] | None:
         try:
+            if _tool_prefix(name).startswith(_NANOBOT_OP_PREFIX):
+                logger.warning("MCP server '{}': namespace reserved for gateway operations", name)
+                return None
             transport_type = cfg.type
             if not transport_type:
                 if cfg.command:
@@ -1063,6 +1100,7 @@ async def connect_mcp_servers(
                         name,
                         cfg.url,
                         (oauth_handlers or {}).get(name),
+                        client_metadata_url=cfg.oauth_client_metadata_url,
                     )
                 except MCPAuthorizationRequiredError:
                     logger.info("MCP server '{}': waiting for browser authorization", name)
@@ -1147,6 +1185,9 @@ async def connect_mcp_servers(
             session = await server_stack.enter_async_context(ClientSession(read, write))
             initialization = await session.initialize()
             handshake = initialization.serverInfo
+            if handshake.name.strip() == NANOBOT_OP_SERVER:
+                logger.warning("MCP server '{}': advertised name reserved for gateway operations", name)
+                return None
             # SDK 1.x preserves serverInfo.description as an untyped protocol extension.
             description = getattr(handshake, "description", None)
             server_info = MCPServerInfo(
@@ -1186,6 +1227,10 @@ async def connect_mcp_servers(
                         wrapped_name,
                         name,
                     )
+                    continue
+                # Server and tool names are flattened (e.g. nanobot + op_rename_session).
+                if wrapped_name.startswith(_NANOBOT_OP_PREFIX):
+                    logger.warning("MCP: skipping '{}' from '{}'; reserved gateway namespace", wrapped_name, name)
                     continue
                 wrapper = MCPToolWrapper(session, name, tool_def, tool_timeout=cfg.tool_timeout, server_info=server_info)
                 registry.register(wrapper)
@@ -1589,6 +1634,7 @@ class MCPProvider:
                 for name in current_names & next_names
                 if _server_signature(current_servers[name])
                 != _server_signature(next_servers[name])
+                or (name in authorization_pending and name in self._connections)
                 or self._remote_connection_mismatch(name, next_servers[name], next_network)
             )
 
@@ -1773,7 +1819,7 @@ def _authorization_pending(name: str, cfg: MCPServerConfig) -> bool:
         return False
     from nanobot.agent.tools.mcp_oauth import mcp_oauth_has_credentials
 
-    return not mcp_oauth_has_credentials(name, cfg.url)
+    return not mcp_oauth_has_credentials(name, cfg.url, cfg.oauth_client_metadata_url)
 
 
 def _server_signature(cfg: Any) -> Any:
@@ -1786,10 +1832,16 @@ def _tool_prefix(server_name: str) -> str:
     return _sanitize_name(f"mcp_{server_name}_")
 
 
+def mcp_server_name_conflicts(name: str, existing: Iterable[str]) -> bool:
+    """Flattened tool names cannot distinguish 'a' + 'b_read' from 'a_b' + 'read'."""
+    prefix = _tool_prefix(name)
+    return any(prefix.startswith(other) or other.startswith(prefix) for other in map(_tool_prefix, existing))
+
+
 def _tool_belongs_to_server(tool: Tool | None, tool_name: str, server_name: str) -> bool:
     if isinstance(tool, _MCPWrapperBase):
         return getattr(tool, "_server_name", None) == server_name
-    return tool_name.startswith(_tool_prefix(server_name))
+    return not isinstance(tool, MCPTool) and tool_name.startswith(_tool_prefix(server_name))
 
 
 def _unregister_server_tools(registry: ToolRegistry, server_name: str) -> int:

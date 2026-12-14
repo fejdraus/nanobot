@@ -4,6 +4,8 @@ import { isLocalAttachment } from "../../../../packages/client-events/attachment
 import { attachmentCaption, readAnchors, type AttachmentAnchor } from "@/lib/inline-attachments";
 import type { AttachedImage, RestoredReadyImage } from "@/hooks/useAttachedImages";
 import type { SendAttachment, SendOptions } from "@/hooks/useNanobotStream";
+import { isDraftQuotes, mergeDraftQuotes, quoteText, type DraftQuotes } from "@/lib/composer-draft";
+import { isSessionKey } from "@/lib/session-identity";
 import type { SessionMention } from "@/lib/types";
 import { queuedPromptsStorageKey, publishStoredQueuePresence, publishTemporaryQueuePresence } from "@/lib/queued-guidance-presence";
 
@@ -16,7 +18,7 @@ export interface QueuedPromptContent {
   text: string;
   anchors?: AttachmentAnchor[];
   images?: QueuedPromptImage[];
-  quotedContext?: string;
+  quotedContext?: DraftQuotes;
   sessionMentions?: SessionMention[];
 }
 
@@ -58,7 +60,7 @@ function mergeQueuedPrompt(first: QueuedPrompt, next: QueuedPrompt): QueuedPromp
     text: prompts.map((prompt) => prompt.text).filter(Boolean).join("\n"),
     ...(anchors.length ? { anchors } : {}),
     images,
-    quotedContext: [...new Set(prompts.map((prompt) => prompt.quotedContext).filter(Boolean))].join("\n\n"),
+    quotedContext: mergeDraftQuotes(first.quotedContext ?? null, next.quotedContext ?? null),
     sessionMentions: [...mentions.values()],
     autoAfterTurnId: first.autoAfterTurnId,
     autoPaused: prompts.some((prompt) => prompt.autoPaused),
@@ -71,11 +73,11 @@ function normalizeQueuedSessionMentions(value: unknown): SessionMention[] {
   return value.flatMap((item) => {
     if (!item || typeof item !== "object") return [];
     const candidate = item as Partial<SessionMention>;
-    const name = candidate.name?.trim().slice(0, 80);
-    const sessionKey = candidate.session_key?.trim().slice(0, 512);
+    const name = typeof candidate.name === "string" ? candidate.name.trim().slice(0, 80) : "";
+    const sessionKey = candidate.session_key;
     if (
       !name
-      || !sessionKey?.startsWith("websocket:")
+      || typeof sessionKey !== "string" || !isSessionKey(sessionKey) || sessionKey.length > 512
       || !/^[\p{L}\p{N}_-]+$/u.test(name)
     ) return [];
     return [{
@@ -84,7 +86,7 @@ function normalizeQueuedSessionMentions(value: unknown): SessionMention[] {
         : {}),
       name,
       session_key: sessionKey,
-      title: candidate.title?.trim().slice(0, 160) ?? "",
+      title: typeof candidate.title === "string" ? candidate.title.trim().slice(0, 160) : "",
     }];
   });
 }
@@ -119,9 +121,7 @@ function normalizeQueuedPrompt(item: unknown, index: number): QueuedPrompt | nul
         }];
       })
     : [];
-  const quotedContext = typeof record.quotedContext === "string"
-    ? record.quotedContext.trim()
-    : "";
+  const quotedContext = isDraftQuotes(record.quotedContext) ? record.quotedContext : null;
   const sessionMentions = normalizeQueuedSessionMentions(record.sessionMentions);
   if (!text && images.length === 0) return null;
   const id = typeof record.id === "string" && record.id.trim()
@@ -392,12 +392,13 @@ export function useQueuedPrompt(
       }
       const text = attachmentCaption(prompt.text, prompt.anchors, prompt.images).trim();
       const queuedImages = queuedImagesToSendImages(prompt.images);
+      const quotedContext = quoteText(prompt.quotedContext ?? null);
       const options: SendOptions | undefined = (
-        extraOptions || prompt.quotedContext || prompt.sessionMentions?.length || isStreaming
+        extraOptions || quotedContext || prompt.sessionMentions?.length || isStreaming
       )
         ? {
             ...extraOptions,
-            ...(prompt.quotedContext ? { quotedContext: prompt.quotedContext } : {}),
+            ...(quotedContext ? { quotedContext } : {}),
             ...(prompt.sessionMentions?.length ? { sessionMentions: prompt.sessionMentions } : {}),
             ...(isStreaming ? { continueActiveTurn: true } : {}),
           }

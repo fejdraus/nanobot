@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar, cast, overload
@@ -15,16 +16,27 @@ from nanobot.config.schema import Config
 from nanobot.utils.file_io import write_text_atomic
 
 _current_config_path: Path | None = None
+_CONFIG_CACHE_LOCK = threading.Lock()
+_CONFIG_CACHE_MAX = 8
+_CONFIG_CACHE: dict[
+    tuple[str, int, int, int, tuple[tuple[str, str], ...]],
+    Config,
+] = {}
+
+
+def _nanobot_env_fingerprint() -> tuple[tuple[str, str], ...]:
+    return tuple(sorted((k, v) for k, v in os.environ.items() if k.startswith("NANOBOT_")))
 
 
 def _as_config_object(value: object) -> dict[str, Any] | None:
     return cast(dict[str, Any], value) if isinstance(value, dict) else None
 
 
-def set_config_path(path: Path) -> None:
-    """Set the current config path (used to derive data directory)."""
+def set_config_path(path: Path | None) -> Path | None:
+    """Set the current config path and return the previous override, if any."""
     global _current_config_path
-    _current_config_path = path
+    previous, _current_config_path = _current_config_path, path
+    return previous
 
 
 def get_config_path() -> Path:
@@ -57,6 +69,21 @@ def load_config_for_setup(config_path: Path | None = None) -> tuple[Config, bool
 
 def _load_config(path: Path, if_missing: Callable[[], Config]) -> tuple[Config, bool]:
     try:
+        stat = path.stat()
+        cache_key = (
+            str(path),
+            stat.st_ino,
+            stat.st_mtime_ns,
+            stat.st_size,
+            _nanobot_env_fingerprint(),
+        )
+        with _CONFIG_CACHE_LOCK:
+            cached = _CONFIG_CACHE.get(cache_key)
+        if cached is not None:
+            clone = cached.model_copy(deep=True)
+            clone.bind_source_path(path)
+            _apply_ssrf_whitelist(clone)
+            return clone, False
         with path.open(encoding="utf-8") as handle:
             data = json.load(handle)
     except FileNotFoundError:
@@ -132,6 +159,10 @@ def _load_config(path: Path, if_missing: Callable[[], Config]) -> tuple[Config, 
 
     config.bind_source_path(path)
     _apply_ssrf_whitelist(config)
+    with _CONFIG_CACHE_LOCK:
+        if len(_CONFIG_CACHE) >= _CONFIG_CACHE_MAX:
+            _CONFIG_CACHE.pop(next(iter(_CONFIG_CACHE)))
+        _CONFIG_CACHE[cache_key] = config.model_copy(deep=True)
     return config, False
 
 
@@ -306,19 +337,6 @@ def _missing_env_issues(
             yield from _missing_env_issues(value, (*path, key))
 
 
-def _resolve_env_vars(obj: object) -> object:
-    if isinstance(obj, str):
-        return _ENV_REF_PATTERN.sub(_env_replace, obj)
-    if isinstance(obj, dict):
-        return {
-            key: _resolve_env_vars(value)
-            for key, value in cast(dict[str, object], obj).items()
-        }
-    if isinstance(obj, list):
-        return [_resolve_env_vars(value) for value in cast(list[object], obj)]
-    return obj
-
-
 def _env_replace(match: re.Match[str]) -> str:
     name = match.group(1)
     value = os.environ.get(name)
@@ -341,26 +359,6 @@ def _migrate_config(data: dict[str, Any]) -> dict[str, Any]:
         and "restrictToWorkspace" not in tools
     ):
         tools["restrictToWorkspace"] = exec_cfg.pop("restrictToWorkspace")
-
-    # Move tools.myEnabled / tools.mySet → tools.my.{enable, allowSet}.
-    # The old flat keys shipped in the initial MyTool landing; wrapping them in a
-    # sub-config keeps `web` / `exec` / `my` symmetric and gives room to grow.
-    if "myEnabled" in tools or "mySet" in tools:
-        my_cfg = tools.get("my")
-        if my_cfg is None:
-            my_cfg = {}
-            tools["my"] = my_cfg
-        if not isinstance(my_cfg, dict):
-            return data
-        my_cfg = cast(dict[str, Any], my_cfg)
-        if "myEnabled" in tools and "enable" not in my_cfg:
-            my_cfg["enable"] = tools.pop("myEnabled")
-        else:
-            tools.pop("myEnabled", None)
-        if "mySet" in tools and "allowSet" not in my_cfg:
-            my_cfg["allowSet"] = tools.pop("mySet")
-        else:
-            tools.pop("mySet", None)
 
     return data
 

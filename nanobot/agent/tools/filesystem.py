@@ -19,6 +19,7 @@ from nanobot.agent.tools.schema import (
     StringSchema,
     tool_parameters_schema,
 )
+from nanobot.config import paths
 from nanobot.execution.files import NotRegularFileError, ReadableFile, WorkspaceFiles, WritableFile
 from nanobot.utils.helpers import build_image_content_blocks, detect_image_mime
 
@@ -66,7 +67,7 @@ class _FsTool(Tool):
             sandbox_restricts_workspace=sandbox_restricts_workspace,
             extra_read_allowed_files=extra_read_allowed_files,
             builtin_skills=BUILTIN_SKILLS_DIR,
-            plugin_skill_roots=_plugin_skill_roots,
+            skill_read_roots=_plugin_skill_roots,
         )
         # Dream and isolated runners can supply their own receipt store.
         self._explicit_file_states = file_states
@@ -81,7 +82,9 @@ class _FsTool(Tool):
         return cls(
             workspace=workspace,
             allowed_dir=workspace if restricted or sandboxed else None,
-            extra_read_allowed_dirs=[BUILTIN_SKILLS_DIR, root / "skills", root / "memory" / "wiki"],
+            extra_read_allowed_dirs=[
+                BUILTIN_SKILLS_DIR, root / "skills", paths.get_shared_skills_dir(), root / "memory" / "wiki",
+            ],
             extra_read_allowed_files=[root / "memory" / "history.jsonl"],
             restrict_to_workspace=restricted,
             sandbox_restricts_workspace=sandboxed,
@@ -308,7 +311,8 @@ class ReadFileTool(_FsTool):
                         return self._file_too_large(len(first))
 
                     mime = detect_image_mime(first) or mimetypes.guess_type(path)[0]
-                    if mime and mime.startswith("image/"):
+                    # Read SVG as XML source; providers can reject it as image input.
+                    if mime and mime.startswith("image/") and mime != "image/svg+xml":
                         chunks = [first]
                         bytes_read = len(first)
                         # Bound each read without preallocating from a size that

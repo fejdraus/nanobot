@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { canonicalThreadPayload } from "../src/tests/thread-test-payload";
 
+// This visual fixture supplies its own API; the installed service worker must not bypass it.
+test.use({ serviceWorkers: "block" });
+
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8bQAAAAASUVORK5CYII=",
   "base64",
@@ -76,15 +79,23 @@ test("custom background clears the top bar, reveals overview, and frosts the ove
   expect(await overview.evaluate((element) => getComputedStyle(element).maskImage)).not.toBe("none");
 
   await overview.evaluate((element) => element.scrollTo(0, 120));
-  await expect(missionHeader).toHaveAttribute("data-scrolled", "true");
+  await expect(missionHeader).toHaveAttribute("data-scrolled", "");
   expect(await missionHeader.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^rgba\(/);
   expect(await missionHeader.evaluate((element) => getComputedStyle(element).backdropFilter)).toContain("blur(");
+  await overview.evaluate((element) => element.scrollTo(0, 0));
+  await expect(missionHeader).toHaveCSS("backdrop-filter", "none");
 
   // Switch to chat and verify the desktop message viewport gets a top edge mask fade and the pinned panel is frosted.
   await page.getByRole("button", { name: /^Background surface topic 1\b/ }).click();
   const threadViewport = page.locator(".thread-message-viewport");
   await expect(threadViewport).toBeVisible();
+  await expect(threadViewport.getByText("Checking top bar and overview.")).toBeVisible();
   await expect(topBar).toHaveCSS("background-image", "none");
+  const viewportBox = (await threadViewport.boundingBox())!;
+  await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + viewportBox.height / 2);
+  await page.mouse.wheel(0, -240);
+  await expect(page.locator('.thread-history-status[data-state="exhausted"]')).toBeVisible();
+  await expect(page.locator('.thread-history-status[data-state="exhausted"]')).toHaveCSS("background-image", "none");
   expect(await threadViewport.evaluate((element) => getComputedStyle(element).getPropertyValue("--thread-top-fade-height").trim())).toBe("18px");
 
   const activePanel = page.locator(".floating-panel-surface");
@@ -93,7 +104,20 @@ test("custom background clears the top bar, reveals overview, and frosts the ove
   expect(await activePanel.evaluate((element) => getComputedStyle(element).backdropFilter)).toContain("blur(");
 
   // Settings view also keeps the top bar transparent and masks the scrollport edge.
-  await page.getByRole("button", { name: "Settings" }).click();
+  const more = page.getByTestId("topbar-global-menu");
+  const capsule = page.getByTestId("topbar-right-capsule");
+  await expect(capsule).toHaveAttribute("data-lg-refract", "");
+  // No sharp (zero-blur) shadows around the refracting capsule.
+  const blurs = await capsule.evaluate(element =>
+    Array.from(getComputedStyle(element).boxShadow.matchAll(/-?[\d.]+px -?[\d.]+px ([\d.]+)px/g), match => Number(match[1])),
+  );
+  expect(blurs.length).toBeGreaterThan(0);
+  expect(Math.min(...blurs)).toBeGreaterThan(0);
+  await more.press("Enter");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(more).toHaveCSS("background-image", "none");
+  await expect(more).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.getByRole("menuitem", { name: /^Settings/ }).click();
   const settingsScrollport = page.locator("[data-settings-scrollport]");
   await expect(settingsScrollport).toBeVisible();
   await expect(topBar).toHaveCSS("background-image", "none");
@@ -118,7 +142,11 @@ test("capability forms share the dialog glass and keep the selected option under
   const form = dialog.locator(".settings-group").first();
   await expect(form).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(dialog).toHaveCSS("backdrop-filter", /blur\(/);
-  await dialog.getByRole("combobox", { name: "1:1", exact: true }).click();
+  const ratio = dialog.getByRole("combobox", { name: "1:1", exact: true });
+  await expect(ratio).toHaveCSS("border-color", "rgba(0, 0, 0, 0)");
+  await expect(ratio).toHaveCSS("backdrop-filter", "none");
+  await expect(ratio).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await ratio.click();
   await expect(page.locator('[role="option"]:hover')).toHaveText("1:1");
   await page.keyboard.press("Escape");
 
@@ -131,6 +159,8 @@ test("capability forms share the dialog glass and keep the selected option under
   await page.emulateMedia({ contrast: "more" });
   await expect(dialog).toHaveCSS("background-color", /^rgb\(/);
   await expect(dialog).toHaveCSS("backdrop-filter", "none");
+  await expect(ratio).toHaveCSS("background-color", /^rgb\(/);
+  await expect(ratio).not.toHaveCSS("border-color", "rgba(0, 0, 0, 0)");
   await page.keyboard.press("Escape");
   await expect(card).toHaveCSS("background-color", /^rgba\(/);
 });

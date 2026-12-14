@@ -43,6 +43,7 @@ interface SettingsControllerOptions {
   initialSection: SettingsSectionKey;
   initialSettings: SettingsPayload | null;
   onModelNameChange: (modelName: string | null) => void;
+  onBackToChat?: () => void;
   onSettingsChange?: (payload: SettingsPayload) => void;
   onSectionChange?: (section: SettingsSectionKey) => void;
   onRestart?: () => void;
@@ -67,13 +68,14 @@ export function useSettingsController({
   initialSection,
   initialSettings,
   onModelNameChange,
+  onBackToChat,
   onSettingsChange,
   onSectionChange,
   onRestart,
   onNativeEngineRestart,
 }: SettingsControllerOptions) {
   const { t } = useTranslation();
-  const { client, getToken, token, webuiCapabilities } = useClient();
+  const { client, getToken, token } = useClient();
   const pageVisible = usePageVisibility();
   const remoteBrowserAccess =
     typeof window !== "undefined" && !isLoopbackHost(window.location.hostname);
@@ -348,8 +350,8 @@ export function useSettingsController({
     applyPayload,
     setError,
     onModelNameChange,
+    onBackToChat,
     remoteBrowserAccess,
-    optimizedPresetSave: webuiCapabilities.includes("webui.model-preset-save.v1"),
     closeProviderOAuthFlow,
     installCapabilities,
     configuredModelProviderOptions,

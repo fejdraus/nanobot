@@ -30,9 +30,7 @@ if TYPE_CHECKING:
 RuntimeSurface = Literal["browser", "native"]
 
 # Preserve established direct imports of focused helpers.
-_docs_version = system.docs_version
 _query_first = contracts.query_first
-_model_catalog_kind = models.model_catalog_kind
 _oauth_provider_status = models.oauth_provider_status
 
 
@@ -80,7 +78,7 @@ def runtime_capabilities(
     return result
 
 
-def restart_behavior_by_section(surface: str | None = "browser") -> dict[str, str]:
+def restart_behavior_by_section() -> dict[str, str]:
     return dict(_RESTART_BEHAVIOR_BY_SECTION)
 
 
@@ -110,7 +108,7 @@ def decorate_settings_payload(
         surface_value,
         runtime_capability_overrides,
     )
-    result["restart_behavior_by_section"] = restart_behavior_by_section(surface_value)
+    result["restart_behavior_by_section"] = restart_behavior_by_section()
     result["restart_required_sections"] = sections
     if sections:
         result["requires_restart"] = True
@@ -202,11 +200,11 @@ def create_model_configuration(
         query,
         oauth_status=_oauth_provider_status,
     )
-    if _query_first(query, "append_to_order") == "true":
+    if contracts.flag_param(query, "append_to_order"):
         models.append_model_call_order(config, name, oauth_status=_oauth_provider_status)
     _save_settings_config(config, config_path)
     payload = settings_payload(
-        config_path=config_path, include_usage=_query_first(query, "include_usage") != "false",
+        config_path=config_path, include_usage=contracts.flag_param(query, "include_usage", default=True),
     )
     payload["created_model_preset"] = name
     return payload
@@ -243,7 +241,7 @@ def update_model_configuration(
         else:
             _save_settings_config(config, config_path)
     return settings_payload(
-        config_path=config_path, include_usage=_query_first(query, "include_usage") != "false",
+        config_path=config_path, include_usage=contracts.flag_param(query, "include_usage", default=True),
     )
 
 
@@ -315,6 +313,18 @@ def provider_models_payload(
     config_path: Path | None = None,
 ) -> dict[str, Any]:
     return models.provider_models_payload(
+        _load_settings_config(config_path),
+        query,
+        http_get=httpx.get,
+    )
+
+
+def provider_connection_test_payload(
+    query: QueryParams,
+    *,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    return models.provider_connection_test_payload(
         _load_settings_config(config_path),
         query,
         http_get=httpx.get,

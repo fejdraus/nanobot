@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 /**
  * Lightweight Liquid Glass optical engine inspired by 0kzh/glisse:
@@ -44,8 +44,30 @@ const BETWEEN = 2;
 const VAST_AREA = 80_000;
 const SETTLE_MS = 120;
 const MAX_CACHE_ENTRIES = 128;
+const SEAM_EPS = 1e-9;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const nearHalfInteger = (value: number) => Math.abs(value - Math.floor(value) - 0.5) < SEAM_EPS;
+
+// Endian-independent packed RGBA [g, g, g, 255] and [255, 255, 255, a] tables for 32-bit pixel fills/writes.
+const GREY_PIXEL_LUT = (() => {
+  const bytes = new Uint8Array(256 * 4);
+  for (let g = 0; g < 256; g++) {
+    const idx = g * 4;
+    bytes[idx] = g;
+    bytes[idx + 1] = g;
+    bytes[idx + 2] = g;
+    bytes[idx + 3] = 255;
+  }
+  return new Uint32Array(bytes.buffer);
+})();
+
+const WHITE_PIXEL_LUT = (() => {
+  const bytes = new Uint8Array(256 * 4);
+  bytes.fill(255);
+  for (let a = 0; a < 256; a++) bytes[a * 4 + 3] = a;
+  return new Uint32Array(bytes.buffer);
+})();
 
 let svgDefs: SVGDefsElement | undefined;
 let nextFilterId = 0;
@@ -214,10 +236,7 @@ function edgeOf(
   }
 }
 
-function shapeOf(element: HTMLElement, style: CSSStyleDeclaration): Shape | null {
-  const width = Math.round(element.offsetWidth);
-  const height = Math.round(element.offsetHeight);
-  if (width < 4 || height < 4) return null;
+function shapeOf(width: number, height: number, style: CSSStyleDeclaration): Shape {
   const k = cornerSquareness(style);
   const rawRadius = parseFloat(style.borderTopLeftRadius) || 0;
   const radius = k >= 10 ? 0 : clamp(Math.round(rawRadius), 0, Math.min(width, height) / 2);
@@ -248,6 +267,7 @@ function renderDiagonalRim(shape: Shape, shine: number, edge: Colour, density: n
 
   const image = surface.ctx.createImageData(columns, rows);
   const data = image.data;
+  const pixels = new Uint32Array(data.buffer, data.byteOffset, columns * rows);
   const halfWidth = shape.width / 2;
   const halfHeight = shape.height / 2;
   const corner = clamp(shape.radius, 0, Math.min(halfWidth, halfHeight));
@@ -255,7 +275,8 @@ function renderDiagonalRim(shape: Shape, shine: number, edge: Colour, density: n
   const band = 2 * RIM_WIDTH + 2 / density;
   const at: Edge = { distance: 0, x: 0, y: 0 };
 
-  for (let row = 0; row < rows; row++) {
+  // At the opposite pixel both normal signs reverse, so |nx + ny| and the edge color are identical.
+  for (let row = 0; row < Math.ceil(rows / 2); row++) {
     const y = ((row + 0.5) / rows) * shape.height - halfHeight;
     const down = halfHeight - Math.abs(y);
     const inner = down > band ? halfWidth - Math.max(band, down < corner ? corner : 0) : 0;
@@ -280,16 +301,87 @@ function renderDiagonalRim(shape: Shape, shine: number, edge: Colour, density: n
       const alpha = light + line;
       if (alpha <= 0) continue;
 
-      const idx = (row * columns + col) * 4;
+      const pixel = row * columns + col;
+      const idx = pixel * 4;
       data[idx] = Math.round((255 * light + edge[0] * line) / alpha);
       data[idx + 1] = Math.round((255 * light + edge[1] * line) / alpha);
       data[idx + 2] = Math.round((255 * light + edge[2] * line) / alpha);
       data[idx + 3] = Math.round(255 * alpha);
+      pixels[pixels.length - 1 - pixel] = pixels[pixel]!;
     }
   }
 
   surface.ctx.putImageData(image, 0, 0);
   return surface.canvas.toDataURL();
+}
+
+function alongRimRawAlpha(depth: number, facing: number, shine: number, half: number, density: number): number {
+  if (depth < -half || depth > GLOW_REACH || facing <= 0) return -1;
+  const inside = Math.max(0, depth);
+  const along = inside / RIM_WIDTH;
+  const line = along < 1 ? 1 - along ** 1.5 : 0;
+  const glow = GLOW * Math.exp(-inside / GLOW_FALL) * (1 - inside / GLOW_REACH);
+  const alpha = shine * facing ** 3 * Math.max(line, glow) * clamp((depth + half) * density, 0, 1);
+  return alpha <= 0 ? -1 : 255 * alpha;
+}
+
+function writeAlongRimPixel(
+  x: number,
+  y: number,
+  halfWidth: number,
+  halfHeight: number,
+  corner: number,
+  exponent: number,
+  shine: number,
+  half: number,
+  density: number,
+  at: Edge,
+  pixels: Uint32Array,
+  pixelIdx: number,
+): void {
+  edgeOf(x, y, halfWidth, halfHeight, corner, exponent, at);
+  const raw = alongRimRawAlpha(-at.distance, at.y, shine, half, density);
+  if (raw >= 0) pixels[pixelIdx] = WHITE_PIXEL_LUT[clamp(Math.round(raw), 0, 255)]!;
+}
+
+function writeAlongRimQuad(
+  col: number,
+  mirrorCol: number,
+  columns: number,
+  width: number,
+  x: number,
+  y: number,
+  mirrorY: number,
+  row: number,
+  mirrorRow: number,
+  downTop: number,
+  downBot: number,
+  band: number,
+  topRowOffset: number,
+  botRowOffset: number,
+  halfWidth: number,
+  halfHeight: number,
+  corner: number,
+  exponent: number,
+  shine: number,
+  half: number,
+  density: number,
+  at: Edge,
+  pixels: Uint32Array,
+): void {
+  const mirrorX = ((mirrorCol + 0.5) / columns) * width - halfWidth;
+  if (downTop <= band) {
+    writeAlongRimPixel(x, y, halfWidth, halfHeight, corner, exponent, shine, half, density, at, pixels, topRowOffset + col);
+    if (mirrorCol !== col) {
+      writeAlongRimPixel(mirrorX, y, halfWidth, halfHeight, corner, exponent, shine, half, density, at, pixels, topRowOffset + mirrorCol);
+    }
+  }
+  if (mirrorRow !== row && downBot <= band) {
+    writeAlongRimPixel(x, mirrorY, halfWidth, halfHeight, corner, exponent, shine, half, density, at, pixels, botRowOffset + col);
+    if (mirrorCol !== col) {
+      writeAlongRimPixel(mirrorX, mirrorY, halfWidth, halfHeight, corner, exponent, shine, half, density, at, pixels, botRowOffset + mirrorCol);
+    }
+  }
 }
 
 /** Top & bottom specular rim + 7px inner glow fading round vertical sides (for capsules/pills). */
@@ -300,35 +392,97 @@ function renderAlongRim(shape: Shape, shine: number, density: number): string | 
   if (!surface) return undefined;
 
   const image = surface.ctx.createImageData(columns, rows);
-  const data = image.data;
-  const halfWidth = shape.width / 2;
-  const halfHeight = shape.height / 2;
-  const corner = clamp(shape.radius, 0, Math.min(halfWidth, halfHeight));
-  const half = 0.5 / density;
-  const band = GLOW_REACH + 2 / density;
-  const at: Edge = { distance: 0, x: 0, y: 0 };
+  if (shine > 0) {
+    const data = image.data;
+    const pixels = new Uint32Array(data.buffer, data.byteOffset, columns * rows);
+    const halfWidth = shape.width / 2;
+    const halfHeight = shape.height / 2;
+    const corner = clamp(shape.radius, 0, Math.min(halfWidth, halfHeight));
+    const half = 0.5 / density;
+    const band = GLOW_REACH + 2 / density;
+    const halfRows = Math.ceil(rows / 2);
+    const halfCols = Math.ceil(columns / 2);
+    const at: Edge = { distance: 0, x: 0, y: 0 };
 
-  for (let row = 0; row < rows; row++) {
-    const y = ((row + 0.5) / rows) * shape.height - halfHeight;
-    if (halfHeight - Math.abs(y) > band) continue;
-    for (let col = 0; col < columns; col++) {
-      const x = ((col + 0.5) / columns) * shape.width - halfWidth;
-      edgeOf(x, y, halfWidth, halfHeight, corner, shape.exponent, at);
-      const depth = -at.distance;
-      if (depth < -half || depth > GLOW_REACH) continue;
-      const facing = at.y;
-      if (facing <= 0) continue;
-      const inside = Math.max(0, depth);
-      const along = inside / RIM_WIDTH;
-      const line = along < 1 ? 1 - along ** 1.5 : 0;
-      const glow = GLOW * Math.exp(-inside / GLOW_FALL) * (1 - inside / GLOW_REACH);
-      const alpha = shine * facing ** 3 * Math.max(line, glow) * clamp((depth + half) * density, 0, 1);
-      if (alpha <= 0) continue;
-      const idx = (row * columns + col) * 4;
-      data[idx] = 255;
-      data[idx + 1] = 255;
-      data[idx + 2] = 255;
-      data[idx + 3] = Math.round(255 * alpha);
+    // Along-rim distance and vertical normal magnitude at.y are 4-way quadrant symmetric,
+    // and constant across the straight horizontal span past the rounded corners.
+    for (let row = 0; row < halfRows; row++) {
+      const mirrorRow = rows - 1 - row;
+      const y = ((row + 0.5) / rows) * shape.height - halfHeight;
+      const mirrorY = ((mirrorRow + 0.5) / rows) * shape.height - halfHeight;
+      const absY = Math.abs(y);
+      const absMirrorY = Math.abs(mirrorY);
+      const downTop = halfHeight - absY;
+      const downBot = halfHeight - absMirrorY;
+      if (downTop > band && downBot > band) break;
+
+      const rowSeam = Math.abs(downTop - band) < SEAM_EPS || Math.abs(absY - (halfHeight - corner)) < SEAM_EPS;
+      const inner = halfWidth - (Math.max(corner, downTop) + SEAM_EPS);
+      const spanCol = !rowSeam && inner > 0
+        ? Math.min(halfCols, Math.ceil(((halfWidth - inner) / shape.width) * columns))
+        : halfCols;
+
+      const topRowOffset = row * columns;
+      const botRowOffset = mirrorRow * columns;
+
+      if (spanCol < halfCols) {
+        if (downTop <= band) {
+          const depthTop = -((absY - halfHeight + corner) - corner);
+          const rawTop = alongRimRawAlpha(depthTop, 1, shine, half, density);
+          if (rawTop >= 0) {
+            pixels.fill(WHITE_PIXEL_LUT[clamp(Math.round(rawTop), 0, 255)]!, topRowOffset + spanCol, topRowOffset + columns - spanCol);
+          }
+        }
+        if (mirrorRow !== row && downBot <= band) {
+          const depthBot = -((absMirrorY - halfHeight + corner) - corner);
+          const rawBot = alongRimRawAlpha(depthBot, 1, shine, half, density);
+          if (rawBot >= 0) {
+            pixels.fill(WHITE_PIXEL_LUT[clamp(Math.round(rawBot), 0, 255)]!, botRowOffset + spanCol, botRowOffset + columns - spanCol);
+          }
+        }
+      }
+
+      for (let col = 0; col < spanCol; col++) {
+        const mirrorCol = columns - 1 - col;
+        const x = ((col + 0.5) / columns) * shape.width - halfWidth;
+        const absX = Math.abs(x);
+        if (rowSeam || Math.abs(absX - (halfWidth - corner)) < SEAM_EPS || Math.abs(absX - absY - (halfWidth - halfHeight)) < SEAM_EPS) {
+          writeAlongRimQuad(
+            col, mirrorCol, columns, shape.width, x, y, mirrorY, row, mirrorRow, downTop, downBot, band,
+            topRowOffset, botRowOffset, halfWidth, halfHeight, corner, shape.exponent, shine, half, density, at, pixels,
+          );
+          continue;
+        }
+
+        edgeOf(x, y, halfWidth, halfHeight, corner, shape.exponent, at);
+        const depth = -at.distance;
+        if (depth <= -half + SEAM_EPS || depth >= GLOW_REACH - SEAM_EPS || at.y <= SEAM_EPS) {
+          if (depth >= -half - SEAM_EPS && depth <= GLOW_REACH + SEAM_EPS && at.y >= -SEAM_EPS) {
+            writeAlongRimQuad(
+              col, mirrorCol, columns, shape.width, x, y, mirrorY, row, mirrorRow, downTop, downBot, band,
+              topRowOffset, botRowOffset, halfWidth, halfHeight, corner, shape.exponent, shine, half, density, at, pixels,
+            );
+          }
+          continue;
+        }
+
+        const raw = alongRimRawAlpha(depth, at.y, shine, half, density);
+        if (raw <= SEAM_EPS || nearHalfInteger(raw)) {
+          if (raw >= -SEAM_EPS) {
+            writeAlongRimQuad(
+              col, mirrorCol, columns, shape.width, x, y, mirrorY, row, mirrorRow, downTop, downBot, band,
+              topRowOffset, botRowOffset, halfWidth, halfHeight, corner, shape.exponent, shine, half, density, at, pixels,
+            );
+          }
+          continue;
+        }
+
+        const px = WHITE_PIXEL_LUT[clamp(Math.round(raw), 0, 255)]!;
+        pixels[topRowOffset + col] = px;
+        pixels[topRowOffset + mirrorCol] = px;
+        pixels[botRowOffset + col] = px;
+        pixels[botRowOffset + mirrorCol] = px;
+      }
     }
   }
 
@@ -392,11 +546,11 @@ function getSlicedRim(shape: Shape, shine: number, edge: Colour | null, density:
   );
 }
 
-function paintRim(element: HTMLElement, mode: "along" | "diagonal", moving: boolean): Shape | null {
+function paintRim(element: HTMLElement, width: number, height: number, mode: "along" | "diagonal", moving: boolean): Shape | null {
   const style = getComputedStyle(element);
-  const shape = shapeOf(element, style);
+  const shape = shapeOf(width, height, style);
   const palette = getPaletteContext();
-  if (!shape || !palette) return null;
+  if (!palette) return null;
 
   const rawShine = parseFloat(style.getPropertyValue("--lg-rim-shine"));
   const shine = Number.isFinite(rawShine) ? clamp(rawShine, 0, 1) : 0.25;
@@ -410,6 +564,247 @@ function paintRim(element: HTMLElement, mode: "along" | "diagonal", moving: bool
   element.style.setProperty("--lg-rim", `url("${url}")`);
   element.setAttribute("data-lg-rim", "");
   return shape;
+}
+
+function writeBezelPixel(
+  x: number,
+  y: number,
+  halfW: number,
+  halfH: number,
+  radius: number,
+  round: number,
+  depth: number,
+  exponent: number,
+  at: Edge,
+  acrossPx: Uint32Array,
+  downPx: Uint32Array,
+  pixelIdx: number,
+): void {
+  edgeOf(x, y, halfW, halfH, radius, exponent, at);
+  const dist = -at.distance;
+  if (dist <= 0 || dist >= depth) return;
+
+  const qx = Math.abs(x) - halfW + round;
+  const qy = Math.abs(y) - halfH + round;
+  let px = 0;
+  let py = 0;
+  if (qx > 0 && qy > 0) {
+    const most = Math.max(qx, qy);
+    const tx = exponent === 2 ? qx : (qx / most) ** (exponent - 1);
+    const ty = exponent === 2 ? qy : (qy / most) ** (exponent - 1);
+    const len = Math.hypot(tx, ty);
+    px = (Math.sign(x) * tx) / len;
+    py = (Math.sign(y) * ty) / len;
+  } else if (qx > qy) {
+    px = Math.sign(x);
+  } else {
+    py = Math.sign(y);
+  }
+  const amount = sampleBezel(dist / depth);
+  acrossPx[pixelIdx] = GREY_PIXEL_LUT[clamp(Math.round((0.5 - 0.5 * px * amount) * 255), 0, 255)]!;
+  downPx[pixelIdx] = GREY_PIXEL_LUT[clamp(Math.round((0.5 - 0.5 * py * amount) * 255), 0, 255)]!;
+}
+
+function writeBezelQuad(
+  col: number,
+  mirrorCol: number,
+  cols: number,
+  width: number,
+  x: number,
+  y: number,
+  mirrorY: number,
+  row: number,
+  mirrorRow: number,
+  topRowOffset: number,
+  botRowOffset: number,
+  halfW: number,
+  halfH: number,
+  radius: number,
+  round: number,
+  depth: number,
+  exponent: number,
+  at: Edge,
+  acrossPx: Uint32Array,
+  downPx: Uint32Array,
+): void {
+  const mirrorX = ((mirrorCol + 0.5) / cols) * width - halfW;
+  writeBezelPixel(x, y, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx, topRowOffset + col);
+  if (mirrorCol !== col) {
+    writeBezelPixel(mirrorX, y, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx, topRowOffset + mirrorCol);
+  }
+  if (mirrorRow !== row) {
+    writeBezelPixel(x, mirrorY, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx, botRowOffset + col);
+    if (mirrorCol !== col) {
+      writeBezelPixel(mirrorX, mirrorY, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx, botRowOffset + mirrorCol);
+    }
+  }
+}
+
+function paintBezelDisplacement(
+  acrossData: Uint8ClampedArray,
+  downData: Uint8ClampedArray,
+  cols: number,
+  rows: number,
+  shape: Shape,
+  depth: number,
+): void {
+  const { width, height, radius, exponent } = shape;
+  const acrossPx = new Uint32Array(acrossData.buffer, acrossData.byteOffset, cols * rows);
+  const downPx = new Uint32Array(downData.buffer, downData.byteOffset, cols * rows);
+  const neutral = GREY_PIXEL_LUT[128]!;
+  acrossPx.fill(neutral);
+  downPx.fill(neutral);
+
+  const halfW = width / 2;
+  const halfH = height / 2;
+  const round = clamp(Math.max(radius, depth), 0, Math.min(halfW, halfH));
+  const bound = Math.max(radius, round, depth);
+  const halfRows = Math.ceil(rows / 2);
+  const halfCols = Math.ceil(cols / 2);
+  const at: Edge = { distance: 0, x: 0, y: 0 };
+  let templateRowOffset = -1;
+  let templateCols = 0;
+
+  // Exploit 4-way quadrant symmetry, flat interior rectangle skipping, horizontal straight-edge
+  // fills, and vertical border-row copying while preserving exact IEEE-754 rounding at seams.
+  for (let row = 0; row < halfRows; row++) {
+    const mirrorRow = rows - 1 - row;
+    const y = ((row + 0.5) / rows) * height - halfH;
+    const mirrorY = ((mirrorRow + 0.5) / rows) * height - halfH;
+    const absY = Math.abs(y);
+    const absMirrorY = Math.abs(mirrorY);
+    const downTop = halfH - absY;
+    const downBot = halfH - absMirrorY;
+    const topRowOffset = row * cols;
+    const botRowOffset = mirrorRow * cols;
+
+    // Middle straight rows (past corner/round/depth on Y): downPx stays neutral (128) and
+    // acrossPx repeats the exact same left/right bezel border slices on every middle row.
+    if (downTop > bound + SEAM_EPS && downBot > bound + SEAM_EPS) {
+      if (templateRowOffset >= 0) {
+        if (templateCols > 0) {
+          acrossPx.copyWithin(topRowOffset, templateRowOffset, templateRowOffset + templateCols);
+          acrossPx.copyWithin(topRowOffset + cols - templateCols, templateRowOffset + cols - templateCols, templateRowOffset + cols);
+          if (mirrorRow !== row) {
+            acrossPx.copyWithin(botRowOffset, templateRowOffset, templateRowOffset + templateCols);
+            acrossPx.copyWithin(botRowOffset + cols - templateCols, templateRowOffset + cols - templateCols, templateRowOffset + cols);
+          }
+        }
+        continue;
+      }
+      const innerMid = halfW - depth;
+      const midMaxCol = innerMid > SEAM_EPS ? Math.min(halfCols, Math.ceil(((halfW - innerMid + SEAM_EPS) / width) * cols)) : halfCols;
+      for (let col = 0; col < midMaxCol; col++) {
+        const mirrorCol = cols - 1 - col;
+        const x = ((col + 0.5) / cols) * width - halfW;
+        const mirrorX = ((mirrorCol + 0.5) / cols) * width - halfW;
+        writeBezelPixel(x, y, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx, topRowOffset + col);
+        if (mirrorCol !== col) {
+          writeBezelPixel(mirrorX, y, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx, topRowOffset + mirrorCol);
+        }
+      }
+      if (mirrorRow !== row && midMaxCol > 0) {
+        acrossPx.copyWithin(botRowOffset, topRowOffset, topRowOffset + midMaxCol);
+        acrossPx.copyWithin(botRowOffset + cols - midMaxCol, topRowOffset + cols - midMaxCol, topRowOffset + cols);
+      }
+      templateRowOffset = topRowOffset;
+      templateCols = midMaxCol;
+      continue;
+    }
+
+    const qy = absY - halfH + round;
+    const rowSeam = Math.abs(qy) < SEAM_EPS || Math.abs(absY - (halfH - radius)) < SEAM_EPS || Math.abs(downTop - depth) < SEAM_EPS;
+
+    let maxCol = halfCols;
+    if (!rowSeam && row < mirrorRow && downTop > SEAM_EPS && downTop < depth - SEAM_EPS && downBot > SEAM_EPS && downBot < depth - SEAM_EPS) {
+      const innerSpan = halfW - (bound + SEAM_EPS);
+      if (innerSpan > 0) {
+        const spanCol = Math.min(halfCols, Math.ceil(((halfW - innerSpan) / width) * cols));
+        if (spanCol < halfCols) {
+          const distTop = -((absY - halfH + radius) - radius);
+          const distBot = -((absMirrorY - halfH + radius) - radius);
+          const gyTop = GREY_PIXEL_LUT[clamp(Math.round((0.5 + 0.5 * sampleBezel(distTop / depth)) * 255), 0, 255)]!;
+          const gyBot = GREY_PIXEL_LUT[clamp(Math.round((0.5 - 0.5 * sampleBezel(distBot / depth)) * 255), 0, 255)]!;
+          downPx.fill(gyTop, topRowOffset + spanCol, topRowOffset + cols - spanCol);
+          downPx.fill(gyBot, botRowOffset + spanCol, botRowOffset + cols - spanCol);
+          maxCol = spanCol;
+        }
+      }
+    } else if (!rowSeam && downTop > depth + SEAM_EPS && downBot > depth + SEAM_EPS) {
+      const innerSkip = halfW - Math.max(depth, downTop < radius ? radius : 0) - SEAM_EPS;
+      if (innerSkip > 0) {
+        maxCol = Math.min(halfCols, Math.ceil(((halfW - innerSkip) / width) * cols));
+      }
+    }
+
+    for (let col = 0; col < maxCol; col++) {
+      const mirrorCol = cols - 1 - col;
+      const x = ((col + 0.5) / cols) * width - halfW;
+      const absX = Math.abs(x);
+      const qx = absX - halfW + round;
+
+      if (rowSeam || Math.abs(qx) < SEAM_EPS || Math.abs(absX - (halfW - radius)) < SEAM_EPS || Math.abs(halfW - absX - depth) < SEAM_EPS) {
+        writeBezelQuad(
+          col, mirrorCol, cols, width, x, y, mirrorY, row, mirrorRow,
+          topRowOffset, botRowOffset, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx,
+        );
+        continue;
+      }
+
+      edgeOf(x, y, halfW, halfH, radius, exponent, at);
+      const dist = -at.distance;
+      if (dist <= SEAM_EPS || dist >= depth - SEAM_EPS) {
+        if (dist >= -SEAM_EPS && dist <= depth + SEAM_EPS) {
+          writeBezelQuad(
+            col, mirrorCol, cols, width, x, y, mirrorY, row, mirrorRow,
+            topRowOffset, botRowOffset, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx,
+          );
+        }
+        continue;
+      }
+
+      let ux = 0;
+      let uy = 0;
+      if (qx > 0 && qy > 0) {
+        const most = Math.max(qx, qy);
+        const tx = exponent === 2 ? qx : (qx / most) ** (exponent - 1);
+        const ty = exponent === 2 ? qy : (qy / most) ** (exponent - 1);
+        const len = Math.hypot(tx, ty);
+        ux = (col === mirrorCol ? 0 : tx) / len;
+        uy = (row === mirrorRow ? 0 : ty) / len;
+      } else if (qx > qy) {
+        ux = col === mirrorCol ? 0 : 1;
+      } else {
+        uy = row === mirrorRow ? 0 : 1;
+      }
+      const amount = sampleBezel(dist / depth);
+      const rawXLeft = (0.5 + 0.5 * ux * amount) * 255;
+      const rawYTop = (0.5 + 0.5 * uy * amount) * 255;
+      if ((ux > 0 && nearHalfInteger(rawXLeft)) || (uy > 0 && nearHalfInteger(rawYTop))) {
+        writeBezelQuad(
+          col, mirrorCol, cols, width, x, y, mirrorY, row, mirrorRow,
+          topRowOffset, botRowOffset, halfW, halfH, radius, round, depth, exponent, at, acrossPx, downPx,
+        );
+        continue;
+      }
+
+      // Evaluate Math.round separately for + and - signs since JS rounds .5 toward +Infinity.
+      const gxLeft = GREY_PIXEL_LUT[clamp(Math.round(rawXLeft), 0, 255)]!;
+      const gxRight = GREY_PIXEL_LUT[clamp(Math.round((0.5 - 0.5 * ux * amount) * 255), 0, 255)]!;
+      const gyTop = GREY_PIXEL_LUT[clamp(Math.round(rawYTop), 0, 255)]!;
+      const gyBot = GREY_PIXEL_LUT[clamp(Math.round((0.5 - 0.5 * uy * amount) * 255), 0, 255)]!;
+
+      acrossPx[topRowOffset + col] = gxLeft;
+      acrossPx[topRowOffset + mirrorCol] = gxRight;
+      acrossPx[botRowOffset + col] = gxLeft;
+      acrossPx[botRowOffset + mirrorCol] = gxRight;
+
+      downPx[topRowOffset + col] = gyTop;
+      downPx[topRowOffset + mirrorCol] = gyTop;
+      downPx[botRowOffset + col] = gyBot;
+      downPx[botRowOffset + mirrorCol] = gyBot;
+    }
+  }
 }
 
 /**
@@ -440,51 +835,7 @@ function ensureBezelFilter(shape: Shape): string | null {
 
   const acrossImg = surface.ctx.createImageData(cols, rows);
   const downImg = surface.ctx.createImageData(cols, rows);
-  const halfW = width / 2;
-  const halfH = height / 2;
-  const round = clamp(Math.max(radius, depth), 0, Math.min(halfW, halfH));
-  const at: Edge = { distance: 0, x: 0, y: 0 };
-
-  for (let row = 0; row < rows; row++) {
-    const y = ((row + 0.5) / rows) * height - halfH;
-    for (let col = 0; col < cols; col++) {
-      const x = ((col + 0.5) / cols) * width - halfW;
-      edgeOf(x, y, halfW, halfH, radius, exponent, at);
-      const idx = (row * cols + col) * 4;
-      const dist = -at.distance;
-      if (dist <= 0 || dist >= depth) {
-        acrossImg.data[idx] = acrossImg.data[idx + 1] = acrossImg.data[idx + 2] = 128;
-        acrossImg.data[idx + 3] = 255;
-        downImg.data[idx] = downImg.data[idx + 1] = downImg.data[idx + 2] = 128;
-        downImg.data[idx + 3] = 255;
-        continue;
-      }
-
-      const qx = Math.abs(x) - halfW + round;
-      const qy = Math.abs(y) - halfH + round;
-      let px = 0;
-      let py = 0;
-      if (qx > 0 && qy > 0) {
-        const most = Math.max(qx, qy);
-        const tx = exponent === 2 ? qx : (qx / most) ** (exponent - 1);
-        const ty = exponent === 2 ? qy : (qy / most) ** (exponent - 1);
-        const len = Math.hypot(tx, ty);
-        px = (Math.sign(x) * tx) / len;
-        py = (Math.sign(y) * ty) / len;
-      } else if (qx > qy) {
-        px = Math.sign(x);
-      } else {
-        py = Math.sign(y);
-      }
-      const amount = sampleBezel(dist / depth);
-      const gx = Math.round((0.5 - 0.5 * px * amount) * 255);
-      const gy = Math.round((0.5 - 0.5 * py * amount) * 255);
-      acrossImg.data[idx] = acrossImg.data[idx + 1] = acrossImg.data[idx + 2] = gx;
-      acrossImg.data[idx + 3] = 255;
-      downImg.data[idx] = downImg.data[idx + 1] = downImg.data[idx + 2] = gy;
-      downImg.data[idx + 3] = 255;
-    }
-  }
+  paintBezelDisplacement(acrossImg.data, downImg.data, cols, rows, shape, depth);
 
   surface.ctx.putImageData(acrossImg, 0, 0);
   const acrossUrl = surface.canvas.toDataURL();
@@ -626,58 +977,50 @@ export function attachLiquidGlass(
     }
   };
 
-  let lastWidth = 0;
-  let lastHeight = 0;
+  let width = 0;
+  let height = 0;
 
   const fitFull = () => {
+    if (width < 4 || height < 4) return;
     if (prefersReducedTransparency()) {
       element.style.removeProperty("--lg-rim");
       element.removeAttribute("data-lg-rim");
       clearRefraction();
-      lastWidth = 0;
-      lastHeight = 0;
       return;
     }
-    const shape = paintRim(element, rim, false);
-    if (shape) {
-      lastWidth = shape.width;
-      lastHeight = shape.height;
-    }
-    applyRefraction(shape);
+    applyRefraction(paintRim(element, width, height, rim, false));
   };
 
-  // Paint the specular rim synchronously before first paint so there is no unlit flash.
-  const initialShape = prefersReducedTransparency() ? null : paintRim(element, rim, false);
-  if (initialShape) {
-    lastWidth = initialShape.width;
-    lastHeight = initialShape.height;
-    if (refract) {
-      applyRefraction(initialShape);
-    }
-  }
-
+  // ResizeObserver delivers the laid-out border box before paint. Reading offsetWidth
+  // in the React commit instead forces layout of the whole page opening behind the glass.
   const observer = typeof ResizeObserver !== "undefined"
-    ? new ResizeObserver(() => {
-        if (prefersReducedTransparency()) return;
-        const width = Math.round(element.offsetWidth);
-        const height = Math.round(element.offsetHeight);
-        // ResizeObserver fires immediately on observe(); skip painting 9-slice SVG when bounds are unchanged.
-        if (lastWidth > 0 && lastHeight > 0 && width === lastWidth && height === lastHeight) return;
-        const shape = paintRim(element, rim, true);
-        if (shape) {
-          lastWidth = shape.width;
-          lastHeight = shape.height;
-        }
+    ? new ResizeObserver(([entry]) => {
+        const box = entry.borderBoxSize?.[0];
+        const nextWidth = Math.round(box?.inlineSize ?? element.offsetWidth);
+        const nextHeight = Math.round(box?.blockSize ?? element.offsetHeight);
+        if (nextWidth === width && nextHeight === height) return;
+        const firstFit = width < 4 || height < 4;
+        width = nextWidth;
+        height = nextHeight;
+        clearTimeout(settleTimer);
+        if (width < 4 || height < 4) return;
+        if (firstFit || prefersReducedTransparency()) return fitFull();
+        const shape = paintRim(element, width, height, rim, true);
         // Drop stale displacement filter whenever bounds diverge from its fitted filter size.
         if (fittedWidth && shape && (Math.abs(shape.width - fittedWidth) > 1 || Math.abs(shape.height - fittedHeight) > 1)) {
           clearRefraction();
         }
-        clearTimeout(settleTimer);
         settleTimer = setTimeout(fitFull, SETTLE_MS);
       })
     : undefined;
 
-  observer?.observe(element);
+  if (observer) {
+    observer.observe(element, { box: "border-box" });
+  } else {
+    width = element.offsetWidth;
+    height = element.offsetHeight;
+    fitFull();
+  }
   const stopTheme = subscribeThemeChanges(fitFull);
 
   return () => {
@@ -698,9 +1041,33 @@ export function useLiquidGlass(
   ref: RefObject<HTMLElement | null>,
   { rim = "diagonal", refract = false, enabled = true }: LiquidGlassOptions = {},
 ): void {
+  const attachedRef = useRef<{
+    element: HTMLElement | null;
+    rim: "along" | "diagonal";
+    refract: boolean;
+    detach: (() => void) | null;
+  }>({ element: null, rim, refract, detach: null });
+
   useLayoutEffect(() => {
-    const element = ref.current;
-    if (!enabled || !element) return;
-    return attachLiquidGlass(element, { rim, refract });
-  }, [ref, rim, refract, enabled]);
+    const nextElement = enabled ? ref.current : null;
+    const current = attachedRef.current;
+    if (
+      current.element === nextElement
+      && current.rim === rim
+      && current.refract === refract
+    ) {
+      return;
+    }
+    current.detach?.();
+    current.detach = nextElement ? attachLiquidGlass(nextElement, { rim, refract }) : null;
+    current.element = nextElement;
+    current.rim = rim;
+    current.refract = refract;
+  });
+
+  useLayoutEffect(() => () => {
+    attachedRef.current.detach?.();
+    attachedRef.current.detach = null;
+    attachedRef.current.element = null;
+  }, []);
 }

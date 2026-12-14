@@ -3,10 +3,13 @@ import {
   isValidElement,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentProps,
+  type ElementType,
   type ReactNode,
 } from "react";
+import { MotionGlobalConfig, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { Check, Globe2 } from "@/icons";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -19,11 +22,17 @@ import type { ListItem, Nodes, Root } from "mdast";
 import type { Plugin } from "unified";
 
 import { parseMathAwareMarkdownBlocks } from "@/lib/markdown-streaming-blocks";
+import { isSessionKey } from "@/lib/session-identity";
 
 import { DisplayMath } from "@/components/DisplayMath";
 import { AttachmentTile } from "@/components/AttachmentTile";
 import { MarkdownCodeBlock } from "@/components/markdown-diagrams/MarkdownCodeBlock";
 import { MarkdownCodeContext } from "@/components/markdown-diagrams/context";
+import {
+  AnimatedInlineChildren,
+  StreamingBlurContext,
+  type StreamingBlurContextValue,
+} from "@/components/StreamingBlurText";
 import { WebLink } from "@/components/WebLink";
 import {
   INLINE_REFERENCE_HIGHLIGHT_COLOR,
@@ -44,6 +53,10 @@ import { inferMediaKind } from "@/lib/media";
 import { browserSafeFaviconUrls } from "@/lib/provider-brand";
 import { remarkCjkAutolinks } from "@/lib/remark-cjk-autolinks";
 import { remarkTexMath } from "@/lib/remark-tex-math";
+import {
+  stabilizeStreamingMarkdown,
+  STREAM_REVEAL_DEFAULTS,
+} from "@/lib/streaming-reveal";
 import { cn } from "@/lib/utils";
 
 import "streamdown/styles.css";
@@ -54,6 +67,7 @@ interface MarkdownTextRendererProps {
   highlightCode?: boolean;
   streaming?: boolean;
   preserveStreamingLayout?: boolean;
+  streamingBlur?: boolean;
   onOpenFilePreview?: (path: string) => void;
   /** Read-only documents must not load embedded resources or use chat routing. */
   documentPath?: string;
@@ -403,7 +417,7 @@ function sessionReferenceHref(href: string): string | null {
   if (!prefix) return null;
   try {
     const sessionKey = decodeURIComponent(href.slice(prefix.length)).trim();
-    if (!sessionKey.startsWith("websocket:") || sessionKey === "websocket:") return null;
+    if (!isSessionKey(sessionKey)) return null;
     return `#/chat/${encodeURIComponent(sessionKey)}`;
   } catch {
     return null;
@@ -473,9 +487,9 @@ function remarkInlineLinkPreviews() {
 
 function InlineLinkPreviewRow({ link }: { link: InlineLinkPreview }) {
   const { t } = useTranslation();
-  const { favicon, onFaviconError, onFaviconLoad } = useFaviconFallback(link.host);
+  const { favicon, faviconLoaded, onFaviconError, onFaviconLoad } = useFaviconFallback(link.host);
   const label = link.prefix
-    ? `${link.prefix} — ${link.title}`
+    ? `${link.prefix} - ${link.title}`
     : link.title;
 
   return (
@@ -500,7 +514,10 @@ function InlineLinkPreviewRow({ link }: { link: InlineLinkPreview }) {
           <img
             src={favicon}
             alt=""
-            className="h-3 w-3 rounded-mark object-contain"
+            className={cn(
+              "h-3 w-3 rounded-mark object-contain transition-opacity duration-150",
+              faviconLoaded ? "opacity-100" : "opacity-0",
+            )}
             decoding="async"
             loading="lazy"
             referrerPolicy="no-referrer"
@@ -521,10 +538,11 @@ function InlineLinkPreviewRow({ link }: { link: InlineLinkPreview }) {
 
 function useFaviconFallback(host: string) {
   const faviconCandidates = useMemo(() => browserSafeFaviconUrls(host), [host]);
-  const { logoUrl, onLogoError, onLogoLoad } = useLogoFallback(faviconCandidates);
+  const { logoUrl, logoLoaded, onLogoError, onLogoLoad } = useLogoFallback(faviconCandidates);
 
   return {
     favicon: logoUrl ?? null,
+    faviconLoaded: logoLoaded,
     onFaviconError: onLogoError,
     onFaviconLoad: onLogoLoad,
   };
@@ -543,16 +561,69 @@ function codeFenceFromPreChild(value: ReactNode): { code: string; language?: str
   };
 }
 
+function animatedBlock<Tag extends "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "td" | "th" | "strong" | "em" | "del">(
+  TagName: Tag,
+) {
+  return function AnimatedBlock({
+    children: markdownChildren,
+    node: _node,
+    ...props
+  }: ComponentProps<Tag> & { node?: unknown }) {
+    void _node;
+    const Element = TagName as ElementType;
+    return (
+      <Element {...props}>
+        <AnimatedInlineChildren>{markdownChildren}</AnimatedInlineChildren>
+      </Element>
+    );
+  };
+}
+
 export default function MarkdownTextRenderer({
   children,
   className,
   highlightCode = true,
   streaming = false,
   preserveStreamingLayout = false,
+  streamingBlur = false,
   onOpenFilePreview,
   documentPath,
 }: MarkdownTextRendererProps) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion() === true;
+  const skipAnimations = Boolean(MotionGlobalConfig.skipAnimations);
+  const blurConfigured = streamingBlur && !skipAnimations;
+  const [blurSettling, setBlurSettling] = useState(false);
+  if (streaming && blurConfigured && !blurSettling) {
+    setBlurSettling(true);
+  }
+  const blurActive = blurConfigured && (streaming || blurSettling);
+  const preSettledPassRef = useRef(
+    !streaming || children.length > STREAM_REVEAL_DEFAULTS.initialBlurMaxChars,
+  );
+
+  useEffect(() => {
+    preSettledPassRef.current = false;
+  });
+
+  useEffect(() => {
+    if (!blurConfigured || streaming || !blurSettling) return;
+    const waitMs = (reducedMotion
+      ? STREAM_REVEAL_DEFAULTS.reducedMotionDurationMs
+      : STREAM_REVEAL_DEFAULTS.blurInDurationMs) + 40;
+    const timer = window.setTimeout(() => setBlurSettling(false), waitMs);
+    return () => window.clearTimeout(timer);
+  }, [blurConfigured, blurSettling, children, reducedMotion, streaming]);
+
+  const blurContextValue = useMemo<StreamingBlurContextValue>(
+    () => ({
+      active: blurActive,
+      reducedMotion,
+      preSettledPassRef,
+    }),
+    [blurActive, reducedMotion],
+  );
+
   const [mathPlugin, setMathPlugin] = useState(() => loadedMathPlugin);
   const needsMath = /\$|\\[([]/.test(children);
   useEffect(() => {
@@ -685,6 +756,23 @@ export default function MarkdownTextRenderer({
           </WebLink>
         );
       },
+      p({ children: markdownChildren, node: _node, ...props }) {
+        void _node;
+        const list = Children.toArray(markdownChildren).filter((child) => child !== "");
+        if (list.length === 1 && isValidElement<{ node?: { tagName?: string } }>(list[0]) && list[0].props.node?.tagName === "img") {
+          return <>{markdownChildren}</>;
+        }
+        return <p {...props}><AnimatedInlineChildren>{markdownChildren}</AnimatedInlineChildren></p>;
+      },
+      h1: animatedBlock("h1"),
+      h2: animatedBlock("h2"),
+      h3: animatedBlock("h3"),
+      h4: animatedBlock("h4"),
+      h5: animatedBlock("h5"),
+      h6: animatedBlock("h6"),
+      blockquote: animatedBlock("blockquote"),
+      td: animatedBlock("td"),
+      th: animatedBlock("th"),
       span({ children: spanChildren, className: spanClassName, node: _node, ...props }) {
         void _node;
         if (spanClassName?.split(" ").includes("katex-display")) {
@@ -694,18 +782,9 @@ export default function MarkdownTextRenderer({
       },
       // Streamdown decorates emphasis with spans by default. Preserve native
       // semantics for accessibility and predictable typography.
-      strong({ children: markdownChildren, node: _node, ...props }) {
-        void _node;
-        return <strong {...props}>{markdownChildren}</strong>;
-      },
-      em({ children: markdownChildren, node: _node, ...props }) {
-        void _node;
-        return <em {...props}>{markdownChildren}</em>;
-      },
-      del({ children: markdownChildren, node: _node, ...props }) {
-        void _node;
-        return <del {...props}>{markdownChildren}</del>;
-      },
+      strong: animatedBlock("strong"),
+      em: animatedBlock("em"),
+      del: animatedBlock("del"),
       table({ children: tableChildren, node: _node, ...props }) {
         void _node;
         return (
@@ -765,7 +844,7 @@ export default function MarkdownTextRenderer({
                 : "[&>p]:inline",
             )}
           >
-            {markdownChildren}
+            <AnimatedInlineChildren>{markdownChildren}</AnimatedInlineChildren>
           </li>
         );
       },
@@ -839,8 +918,21 @@ export default function MarkdownTextRenderer({
     [onOpenFilePreview, documentPath, t],
   );
 
+  const codeContextValue = useMemo(
+    () => ({ streaming, highlight: highlightCode, blurStreaming: streaming && blurConfigured }),
+    [streaming, highlightCode, blurConfigured],
+  );
+
+  const preparedSource = streaming
+    ? remend(
+        blurConfigured ? stabilizeStreamingMarkdown(children, true) : children,
+        REMEND_OPTIONS,
+      )
+    : children;
+
   return (
-    <MarkdownCodeContext.Provider value={{ streaming, highlight: highlightCode }}>
+    <StreamingBlurContext.Provider value={blurContextValue}>
+    <MarkdownCodeContext.Provider value={codeContextValue}>
     <Streamdown
       key={needsMath && mathPlugin ? "math" : "text"}
       mode={streaming || preserveStreamingLayout ? "streaming" : "static"}
@@ -855,6 +947,8 @@ export default function MarkdownTextRenderer({
       components={components}
       className={cn(
         "markdown-content prose max-w-none dark:prose-invert",
+        (streaming || blurActive) && "markdown-streaming",
+        blurActive && "markdown-blur-in",
         "prose-blockquote:my-3 prose-blockquote:border-l-2 prose-blockquote:font-normal",
         "prose-blockquote:not-italic prose-blockquote:text-foreground/80",
         "prose-a:text-content-link prose-a:underline-offset-2 hover:prose-a:text-content-link-hover",
@@ -865,8 +959,9 @@ export default function MarkdownTextRenderer({
       )}
     >
       {/* Repair follows generation, independently of the preserved layout mode. */}
-      {streaming ? remend(children, REMEND_OPTIONS) : children}
+      {preparedSource}
     </Streamdown>
     </MarkdownCodeContext.Provider>
+    </StreamingBlurContext.Provider>
   );
 }

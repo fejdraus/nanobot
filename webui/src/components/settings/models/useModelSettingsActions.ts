@@ -24,12 +24,14 @@ import {
   loginProviderOAuth,
   logoutProviderOAuth,
   migrateModelConfigurations,
+  testProviderConnection,
   updateModelCallOrder,
   updateModelConfiguration,
   updateProviderSettings,
 } from "@/lib/api";
 import type { NanobotClient } from "@/lib/nanobot-client";
 import type {
+  ProviderConnectionTestRequest,
   ProviderOAuthAuthorizationRequired,
   ProviderOAuthCompletionResult,
   ProviderOAuthLoginResult,
@@ -58,8 +60,8 @@ interface ModelSettingsActionsOptions {
   applyPayload: ApplySettingsPayload;
   setError: Dispatch<SetStateAction<string | null>>;
   onModelNameChange: (modelName: string | null) => void;
+  onBackToChat?: () => void;
   remoteBrowserAccess: boolean;
-  optimizedPresetSave: boolean;
   closeProviderOAuthFlow: (cancelPending?: boolean) => void;
   installCapabilities: (names: string[]) => Promise<boolean>;
   configuredModelProviderOptions: Array<{ name: string; label: string }>;
@@ -73,8 +75,8 @@ export function useModelSettingsActions({
   applyPayload,
   setError,
   onModelNameChange,
+  onBackToChat,
   remoteBrowserAccess,
-  optimizedPresetSave,
   closeProviderOAuthFlow,
   installCapabilities,
   configuredModelProviderOptions,
@@ -202,6 +204,7 @@ export function useModelSettingsActions({
         showPresetNameConflict();
         return false;
       }
+      const wasFirstPreset = !settings.model_presets.some((preset) => !preset.is_default);
       setModelPresetNameError(null);
       setModelConfigurationSaving(true);
       previewPreset(null);
@@ -217,20 +220,12 @@ export function useModelSettingsActions({
           codexFastMode: form.codexFastMode ?? undefined,
           supportsImages: form.supportsImages,
           api: form.api ?? undefined,
-          ...(settings.model_request_overrides_supported ? {
-            extraHeaders: form.extraHeaders,
-            extraQuery: form.extraQuery,
-            extraBody: form.extraBody,
-          } : {}),
-        }, optimizedPresetSave);
-        let payload: SettingsPayload = { ...result, usage: result.usage ?? latestSettings.current?.usage ?? settings.usage };
+          extraHeaders: form.extraHeaders,
+          extraQuery: form.extraQuery,
+          extraBody: form.extraBody,
+        });
+        const payload: SettingsPayload = { ...result, usage: result.usage ?? latestSettings.current?.usage ?? settings.usage };
         const createdPreset = payload.created_model_preset;
-        if (!optimizedPresetSave && createdPreset) {
-          applyPayload(payload, { preserveCapabilityForms: true });
-          setForm(agentDraftFromPayload(payload, createdPreset));
-          setModelPresetEditingName(createdPreset);
-          payload = await updateModelCallOrder(client, [...modelCallOrder, createdPreset]);
-        }
         applyPayload(payload, { preserveCapabilityForms: true });
         if (createdPreset) {
           setForm(agentDraftFromPayload(payload, createdPreset));
@@ -240,13 +235,28 @@ export function useModelSettingsActions({
         onModelNameChange(payload.agent.model || null);
         setModelPresetNameError(null);
         setError(null);
+        showToast?.({
+          tone: "success",
+          message: t("settings.models.presetCreated", { defaultValue: "Preset saved" }),
+          detail: createdPreset || name,
+          dedupeKey: "settings:models:preset-created",
+          ...(wasFirstPreset && onBackToChat
+            ? {
+                action: {
+                  label: t("settings.backToChat", { defaultValue: "Back to chat" }),
+                  run: onBackToChat,
+                },
+              }
+            : {}),
+        });
+        return true;
       } catch (err) {
         handlePresetSaveError(err);
+        return false;
       } finally {
         state.setPresetPreview(null);
         setModelConfigurationSaving(false);
       }
-      return false;
     }
 
     const targetName = editTarget.name;
@@ -287,12 +297,10 @@ export function useModelSettingsActions({
           ? form.supportsImages : undefined,
         api: modelAPISelection(form.api) !== modelAPISelection(selectedPreset.api)
           ? form.api : undefined,
-        ...(settings.model_request_overrides_supported ? {
-          extraHeaders: form.extraHeaders !== providerJsonValue(selectedPreset.extra_headers) ? form.extraHeaders : undefined,
-          extraQuery: form.extraQuery !== providerJsonValue(selectedPreset.extra_query) ? form.extraQuery : undefined,
-          extraBody: form.extraBody !== providerJsonValue(selectedPreset.extra_body) ? form.extraBody : undefined,
-        } : {}),
-      }, optimizedPresetSave);
+        extraHeaders: form.extraHeaders !== providerJsonValue(selectedPreset.extra_headers) ? form.extraHeaders : undefined,
+        extraQuery: form.extraQuery !== providerJsonValue(selectedPreset.extra_query) ? form.extraQuery : undefined,
+        extraBody: form.extraBody !== providerJsonValue(selectedPreset.extra_body) ? form.extraBody : undefined,
+      });
       const payload = { ...result, usage: result.usage ?? latestSettings.current?.usage ?? settings.usage };
       latestSettings.current = payload;
       editTarget.name = nextName;
@@ -321,7 +329,7 @@ export function useModelSettingsActions({
       const result = await updateModelConfiguration(client, {
         name: modelPresetEditingName,
         ...values,
-      }, optimizedPresetSave);
+      });
       const payload = { ...result, usage: result.usage ?? latestSettings.current?.usage ?? settings.usage };
       applyPayload(payload, { preserveAgentForm: true, preserveCapabilityForms: true });
       setForm((current) => current === form ? agentDraftFromPayload(payload, modelPresetEditingName) : current);
@@ -476,7 +484,13 @@ export function useModelSettingsActions({
       if (supportName && !(await installCapabilities([supportName]))) return false;
       const update: ProviderSettingsUpdate = { provider: providerName };
       if (!isOauthProvider) {
-        update.apiKey = apiKey || undefined;
+        const nextBase = (providerForm.apiBase.trim() || provider.default_api_base || "").replace(/\/+$/, "");
+        const savedBase = (provider.api_base || provider.default_api_base || "").replace(/\/+$/, "");
+        const clearOptionalKey = !!provider.api_key_hint
+          && !(provider.api_key_required ?? true)
+          && nextBase !== savedBase
+          && !apiKey;
+        update.apiKey = apiKey || (clearOptionalKey ? "" : undefined);
         update.apiBase = providerForm.apiBase.trim();
         if (provider.is_custom) update.displayName = providerForm.displayName.trim();
         if (provider.provider_api_configurable) update.api = providerForm.api;
@@ -521,7 +535,7 @@ export function useModelSettingsActions({
         name: draft.name.trim(),
         apiKey: draft.apiKey.trim() || undefined,
         apiBase: draft.apiBase.trim(),
-        ...(settings?.provider_api_configuration_supported ? { api: draft.api } : {}),
+        api: draft.api,
         use_proxy: draft.useProxy,
         extraHeaders: draft.extraHeaders.trim(),
         extraBody: draft.extraBody.trim(),
@@ -655,6 +669,9 @@ export function useModelSettingsActions({
     });
   };
 
+  const testProvider = (params: ProviderConnectionTestRequest) =>
+    testProviderConnection(client, params);
+
   return {
     modelEditIdentity: String(editTarget.identity),
     beginModelPresetCreation,
@@ -669,6 +686,7 @@ export function useModelSettingsActions({
     saveModelSettings,
     saveModelRequestSettings,
     saveProvider,
+    testProvider,
     toggleProviderKeyEditing,
     toggleProviderKeyVisibility,
   };
