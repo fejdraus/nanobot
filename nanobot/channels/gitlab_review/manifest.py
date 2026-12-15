@@ -31,6 +31,7 @@ SETUP_SPEC = ChannelSetupSpec(
         "peopleHistoryDays": field("int", default=90),
         "catchUpDays": field("int", default=3),
         "attachmentsDir": field(),
+        "reportsDir": field(),
         "jevApiKey": field("secret"),
         "jevKeepMin": field("float", default=0.3),
         "jevAddMin": field("float", default=0.75),

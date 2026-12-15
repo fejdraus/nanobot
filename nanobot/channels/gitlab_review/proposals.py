@@ -40,6 +40,7 @@ _REPLY_RE = re.compile(
     re.IGNORECASE,
 )
 _PUBLISH_VERBS = frozenset({"публикуй", "опубликуй", "publish"})
+_MEDIA_RE = re.compile(r"^[ \t`]*MEDIA:(?P<path>\S.*)$", re.MULTILINE)
 _DECISION_RE = re.compile(
     r"```" + re.escape(DECISION_FENCE) + r"[ \t]*\r?\n(?P<body>.*?)\r?\n```",
     re.DOTALL,
@@ -237,6 +238,12 @@ def written_in_english(text: str) -> bool:
     latin = len(_LATIN_RE.findall(prose))
     cyrillic = len(_CYRILLIC_RE.findall(prose))
     return latin >= 80 and latin > 2 * cyrillic
+
+
+def extract_media(text: str) -> tuple[str, list[str]]:
+    """Split off the ``MEDIA:/path`` lines that name files to send to the chat."""
+    paths = [match.group("path").strip("`\"' ") for match in _MEDIA_RE.finditer(text)]
+    return re.sub(r"\n{3,}", "\n\n", _MEDIA_RE.sub("", text)).strip(), list(dict.fromkeys(paths))
 
 
 def render_chat(iid: int | None, text: str) -> list[str]:

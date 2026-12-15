@@ -94,6 +94,7 @@ from nanobot.channels.gitlab_review.proposals import (
     ChatAnswer,
     ProposedAction,
     ReviewDraft,
+    extract_media,
     parse_bare_command,
     parse_chat_answer,
     parse_command,
@@ -398,7 +399,7 @@ class GitLabReviewChannel(BaseChannel):
             )
             return
         if pending.kind != "dream" and not pending.retried and written_in_english(
-            parse_draft(content).summary
+            parse_draft(extract_media(content)[0]).summary
         ):
             pending.retried = True
             self.logger.info("{}: answer came in English, asking for it in Russian", msg.chat_id)
@@ -1528,6 +1529,7 @@ class GitLabReviewChannel(BaseChannel):
             people=self._people_for(authors),
             authors=authors,
             attachments_dir=self.config.attachments_dir,
+            reports_dir=self.config.reports_dir,
             iid=target.iid,
         )
         pending = _PendingRun(
@@ -1619,7 +1621,10 @@ class GitLabReviewChannel(BaseChannel):
         """Show the agent's reply; turn a revised draft or a decision into action."""
         parsed = parse_chat_answer(answer, pending.iid)
         problem = await self._bind_draft(parsed.draft_iid, pending) if parsed.draft is not None else ""
-        message_ids = await self._tell(render_chat(pending.iid, parsed.text))
+        text, files = extract_media(parsed.text) if self.config.reports_dir else (parsed.text, [])
+        message_ids = await self._tell(render_chat(pending.iid, text)) if text or not files else []
+        for name in files:
+            message_ids += await self._send_report(name)
         if pending.review_id is not None:
             self._state.record_review_messages(pending.review_id, message_ids)
             self._state.add_event(pending.review_id, "reviewer", parsed.text)
@@ -1860,6 +1865,22 @@ class GitLabReviewChannel(BaseChannel):
             if message_id is not None:
                 message_ids.append(message_id)
         return message_ids
+
+    async def _send_report(self, name: str) -> list[int]:
+        """Send one file of the reports folder to the approver, or say why it was not sent."""
+        assert self._telegram is not None
+        folder = Path(self.config.reports_dir).expanduser().resolve()
+        path = Path(name).expanduser().resolve()
+        if not path.is_relative_to(folder):
+            return await self._tell([f"Файл {name} не отправлен: он не из папки {folder}."])
+        if not path.is_file():
+            return await self._tell([f"Файл {name} не отправлен: его нет на диске."])
+        try:
+            message_id = await self._telegram.send_document(str(self.config.telegram_chat_id), path)
+        except (OSError, TelegramApiError) as exc:
+            self.logger.warning("Report {} not sent: {}", path.name, exc)
+            return await self._tell([f"Файл {path.name} не отправлен: {exc}"])
+        return [message_id] if message_id is not None else []
 
     async def _tell_safe(self, chunks: list[str]) -> None:
         try:

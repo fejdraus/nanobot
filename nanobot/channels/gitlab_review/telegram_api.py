@@ -10,7 +10,9 @@ print the request, token included.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, cast
 
 import httpx
@@ -53,9 +55,15 @@ class TelegramApi:
             "/sendMessage",
             json={"chat_id": chat_id, "text": text, "disable_web_page_preview": True},
         )
-        result = self._result(response)
-        message_id = cast("dict[str, Any]", result).get("message_id") if isinstance(result, dict) else None
-        return message_id if isinstance(message_id, int) else None
+        return self._message_id(self._result(response))
+
+    async def send_document(self, chat_id: str, path: Path) -> int | None:
+        """Send the file at *path* as a document; return the Telegram message id."""
+        content = await asyncio.to_thread(path.read_bytes)
+        response = await self._request(
+            "POST", "/sendDocument", data={"chat_id": chat_id}, files={"document": (path.name, content)}
+        )
+        return self._message_id(self._result(response))
 
     async def get_updates(self, offset: int | None, timeout_s: int = 30) -> list[TelegramMessage]:
         params: dict[str, Any] = {"timeout": timeout_s, "allowed_updates": '["message"]'}
@@ -117,6 +125,11 @@ class TelegramApi:
         except httpx.HTTPError as exc:
             message = f"Telegram {path}: {type(exc).__name__}"
         raise TelegramApiError(message)
+
+    @staticmethod
+    def _message_id(result: object) -> int | None:
+        message_id = cast("dict[str, Any]", result).get("message_id") if isinstance(result, dict) else None
+        return message_id if isinstance(message_id, int) else None
 
     @staticmethod
     def _result(response: httpx.Response) -> object:

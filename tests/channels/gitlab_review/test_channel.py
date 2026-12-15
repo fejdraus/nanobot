@@ -20,7 +20,7 @@ from nanobot.channels.gitlab_review.runtime import (
     _check_bot_commands,
     _PendingRun,
 )
-from nanobot.channels.gitlab_review.telegram_api import TelegramMessage
+from nanobot.channels.gitlab_review.telegram_api import TelegramApiError, TelegramMessage
 
 SECRET = "s3cret-token"
 PROJECT = "astana-group/astana-motors"
@@ -148,6 +148,14 @@ class FakeTelegram:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
         self.commands: list[tuple[str, str]] = []
+        self.documents: list[tuple[str, str]] = []
+        self.reject_documents = False
+
+    async def send_document(self, chat_id: str, path: Path) -> int:
+        if self.reject_documents:
+            raise TelegramApiError("Telegram 413: too large")
+        self.documents.append((chat_id, path.name))
+        return 5000 + len(self.documents)
 
     async def set_commands(self, commands: list[tuple[str, str]]) -> None:
         self.commands = commands
@@ -1484,6 +1492,56 @@ async def test_without_an_attachments_folder_nothing_is_said(tmp_path: Path) -> 
     async with Harness(tmp_path) as h:
         review = await h.review(42, [])
     assert "Attachments (screenshots" not in review.content
+
+
+@pytest.mark.asyncio
+async def test_a_report_is_sent_as_a_document(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    report = reports / "Характеристики команды.docx"
+    report.write_bytes(b"docx")
+    async with Harness(tmp_path, reports_dir=str(reports)) as h:
+        await h.review(42, [])
+        turn = await h.say(1, "пришли файл в word")
+        assert f"MEDIA:{reports}/<file name>" in turn.content
+        await h.reply_as_agent(turn.chat_id, f"Готово, файл ниже.\n\nMEDIA:{report}")
+        follow_up = await h.say(2, "добавь выводы", reply_to=5001)
+        await h.reply_as_agent(follow_up.chat_id, "Добавил.")
+    assert h.telegram.documents == [(h.channel.config.telegram_chat_id, report.name)]
+    assert "Готово, файл ниже." in h.telegram.text()
+    assert "MEDIA:" not in h.telegram.text()
+    assert follow_up.chat_id == turn.chat_id
+
+
+@pytest.mark.asyncio
+async def test_only_files_of_the_reports_folder_are_sent(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    secret = tmp_path / "reviewer.env"
+    secret.write_text("token", encoding="utf-8")
+    async with Harness(tmp_path, reports_dir=str(reports)) as h:
+        await h.review(42, [])
+        turn = await h.say(1, "пришли файл")
+        await h.reply_as_agent(
+            turn.chat_id,
+            f"Вот файлы.\nMEDIA:{secret}\nMEDIA:{reports}/../reviewer.env\nMEDIA:{reports}/missing.docx",
+        )
+    assert h.telegram.documents == []
+    assert h.telegram.text().count("он не из папки") == 2
+    assert "его нет на диске" in h.telegram.text()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_report_upload_is_reported(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "r.docx").write_bytes(b"docx")
+    async with Harness(tmp_path, reports_dir=str(reports)) as h:
+        h.telegram.reject_documents = True
+        await h.review(42, [])
+        turn = await h.say(1, "пришли файл")
+        await h.reply_as_agent(turn.chat_id, f"MEDIA:{reports}/r.docx")
+    assert "Файл r.docx не отправлен: Telegram 413: too large" in h.telegram.text()
 
 
 class FakeJev:
