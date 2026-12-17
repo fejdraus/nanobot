@@ -29,7 +29,8 @@ One turn, one run
 Every call starts a CLI run with only the newest user message. A channel that
 wants a conversation to continue names a Claude session in the inbound
 message metadata (``claude_cli.session_id``, plus ``claude_cli.resume`` to
-continue it); the CLI then keeps the history itself. The prompt goes through stdin, never through argv: argv has a size limit, a text
+continue it) and may name the folder to run in (``claude_cli.cwd``, instead of
+the configured one); the CLI then keeps the history itself. The prompt goes through stdin, never through argv: argv has a size limit, a text
 starting with ``--`` would be read as a CLI flag, and on Windows the npm
 ``claude.cmd`` shim would pass it through ``cmd.exe`` unescaped.
 
@@ -49,7 +50,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from loguru import logger
 
@@ -96,6 +97,14 @@ class ClaudeCLIResult:
     usage: LLMUsage | None
     model: str | None
     stop_reason: str | None
+
+
+class _Session(NamedTuple):
+    """The Claude session a turn asks for, and the folder the CLI keeps it under."""
+
+    id: str
+    resume: bool = False
+    cwd: str | None = None
 
 
 class ClaudeCLIProvider(LLMProvider):
@@ -238,7 +247,7 @@ class ClaudeCLIProvider(LLMProvider):
         return self.default_model
 
     async def _run_in_session(
-        self, model: str | None, prompt: str, session: tuple[str, bool] | None
+        self, model: str | None, prompt: str, session: _Session | None
     ) -> ClaudeCLIResult:
         """Run the CLI, continuing the requested session when there is one.
 
@@ -248,18 +257,17 @@ class ClaudeCLIProvider(LLMProvider):
         """
         if session is None:
             return await self._run(self._build_args(model=model), prompt)
-        session_id, resume = session
-        if not resume:
-            return await self._run(self._build_args(model=model, session_id=session_id), prompt)
+        if not session.resume:
+            return await self._run(self._build_args(model=model, session_id=session.id), prompt, session.cwd)
         try:
             return await self._run(
-                self._build_args(model=model, session_id=session_id, resume=True), prompt
+                self._build_args(model=model, session_id=session.id, resume=True), prompt, session.cwd
             )
         except ClaudeCLIError as exc:
             if _MISSING_SESSION not in str(exc):
                 raise
-            logger.warning("claude_cli: session {} is gone, starting it afresh", session_id)
-            return await self._run(self._build_args(model=model, session_id=session_id), prompt)
+            logger.warning("claude_cli: session {} is gone, starting it afresh", session.id)
+            return await self._run(self._build_args(model=model, session_id=session.id), prompt, session.cwd)
 
     def _build_args(
         self, *, model: str | None, session_id: str | None = None, resume: bool = False
@@ -328,14 +336,14 @@ class ClaudeCLIProvider(LLMProvider):
             "Install Claude Code and sign in, or set providers.claude_cli.cliPath."
         )
 
-    async def _run(self, args: list[str], prompt: str) -> ClaudeCLIResult:
+    async def _run(self, args: list[str], prompt: str, cwd: str | None = None) -> ClaudeCLIResult:
         """Execute the CLI with *prompt* on stdin and parse its JSON result."""
         executable = self._resolve_executable()
         try:
             process = await asyncio.create_subprocess_exec(
                 executable,
                 *args[1:],
-                cwd=self.cwd,
+                cwd=cwd or self.cwd,
                 env=self._child_env(),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
@@ -505,8 +513,8 @@ def _parse_usage(raw: object) -> LLMUsage | None:
     )
 
 
-def _requested_session() -> tuple[str, bool] | None:
-    """The Claude session the current request asks for, as ``(id, resume)``.
+def _requested_session() -> _Session | None:
+    """The Claude session the current request asks for.
 
     Only a well-formed UUID is accepted: the value ends up in argv, and
     anything else could be read by the CLI as a flag.
@@ -530,7 +538,8 @@ def _requested_session() -> tuple[str, bool] | None:
     except ValueError:
         logger.warning("claude_cli: ignoring malformed session id {!r}", value)
         return None
-    return session_id, bool(raw.get("resume"))
+    cwd = raw.get("cwd")
+    return _Session(session_id, bool(raw.get("resume")), cwd if isinstance(cwd, str) and cwd else None)
 
 
 def _newest_user_text(messages: list[dict[str, Any]]) -> str:

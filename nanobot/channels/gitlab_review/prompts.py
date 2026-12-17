@@ -1,6 +1,6 @@
 """Instructions handed to the reviewing agent.
 
-The review logic itself lives in the ``review-gitlab-mrs`` skill; these
+The review logic itself lives in the project's review skill; these
 prompts only set the mode: draft, never publish, and end with the actions block
 that :mod:`proposals` parses. Like the skill they are written in English, while
 everything meant for people (the summary, comments, conversation) stays in
@@ -156,9 +156,15 @@ def localization_rules(faults: list[str]) -> str:
     )
 
 
+def _task(skill: str, project: str, iid: int) -> str:
+    return f"Run the {skill} skill for merge request !{iid} of the GitLab project {project}."
+
+
 def review_prompt(
     iid: int,
     *,
+    skill: str,
+    project: str,
     own: bool = False,
     lessons: str = "",
     people: str = "",
@@ -173,7 +179,7 @@ def review_prompt(
     people_note = f"{people}\n\n" if people else ""
     extra = [rule for rule in (attachment_rules(attachments_dir, iid), people_rules(authors or [])) if rule]
     return (
-        f"Run the review-gitlab-mrs skill for merge request !{iid}.\n\n"
+        f"{_task(skill, project, iid)}\n\n"
         f"Merge request !{iid} was opened. Review it.\n\n{own_note}{descriptors_note}{lessons_note}{people_note}"
         f"{_DRAFT_RULES}" + "".join(f"\n\n{rule}" for rule in extra)
     )
@@ -199,6 +205,8 @@ def reply_prompt(
     note_author: str | None,
     note_body: str,
     *,
+    skill: str,
+    project: str,
     lessons: str = "",
     people: str = "",
     authors: list[str] | None = None,
@@ -208,7 +216,7 @@ def reply_prompt(
     quoted = "\n".join(f"> {line}" for line in (note_body or "").splitlines()) or "> (empty)"
     extra = [rule for rule in (attachment_rules(attachments_dir, iid), people_rules(authors or [])) if rule]
     return (
-        f"Run the review-gitlab-mrs skill for merge request !{iid}.\n\n"
+        f"{_task(skill, project, iid)}\n\n"
         f"In thread {discussion_id} of merge request !{iid}, started by the reviewer, "
         f"{note_author or 'a participant'} replied:\n{quoted}\n\n"
         "Work only with this thread: check the reply against the code and the task (step 9), "
@@ -223,6 +231,8 @@ def replies_prompt(
     iid: int,
     answers: list[tuple[str, str | None, str]],
     *,
+    skill: str,
+    project: str,
     lessons: str = "",
     people: str = "",
     authors: list[str] | None = None,
@@ -237,7 +247,7 @@ def replies_prompt(
     )
     extra = [rule for rule in (attachment_rules(attachments_dir, iid), people_rules(authors or [])) if rule]
     return (
-        f"Run the review-gitlab-mrs skill for merge request !{iid}.\n\n"
+        f"{_task(skill, project, iid)}\n\n"
         f"In merge request !{iid} these threads started by the reviewer got replies:\n\n{quoted}\n\n"
         "Check each reply against the code and the task (step 9) and decide for each thread whether "
         "it needs a reply. Propose an approval only if every thread the reviewer started is settled "
@@ -251,6 +261,8 @@ def recheck_prompt(
     iid: int,
     discussion_ids: list[str],
     *,
+    skill: str,
+    project: str,
     lessons: str = "",
     people: str = "",
     authors: list[str] | None = None,
@@ -259,7 +271,7 @@ def recheck_prompt(
 ) -> str:
     extra = [rule for rule in (attachment_rules(attachments_dir, iid), people_rules(authors or [])) if rule]
     return (
-        f"Run the review-gitlab-mrs skill for merge request !{iid}.\n\n"
+        f"{_task(skill, project, iid)}\n\n"
         f"Every thread the reviewer started in merge request !{iid} has an answer now: "
         f"{', '.join(discussion_ids)}. Check each answer against the code and the task on the current "
         "commit (step 9). Propose a thread reply only where an answer does not hold. If every answer "
@@ -390,7 +402,7 @@ the code; a silent fix alone shows neither understanding nor its lack.
 - Code habits: only patterns seen in at least two different MRs. A single slip is not a habit.
 - Strengths and areas: modules and technologies they clearly know.
 - One atomic fact per line: one short sentence, at most {MAX_FACT_CHARS} characters including the MRs \
-it rests on at the end, e.g. «(!6280, !6319)». Newer evidence that contradicts an older fact replaces \
+it rests on at the end, e.g. «(motors!6280, motors!6319)». Newer evidence that contradicts an older fact replaces \
 it; drop what no longer holds.
 - Carry every fact that still holds over word for word: do not rephrase it, only add to its MRs.
 - Leave out ordinary work, one-off episodes, anything personal outside work, judgements of \

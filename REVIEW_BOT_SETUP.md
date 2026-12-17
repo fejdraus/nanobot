@@ -197,7 +197,15 @@ nanobot onboard --config ~/.nanobot-reviewer/config.json --workspace ~/.nanobot-
       "host": "127.0.0.1",
       "port": 3980,
       "webhookPath": "/gitlab/webhook",
-      "projectPath": "astana-group/astana-motors",
+      "projects": [
+        {
+          "name": "motors",
+          "path": "astana-group/astana-motors",
+          "repoDir": "/home/<USER>/MotorsGit",
+          "lessonsDir": "/home/<USER>/.claude/projects/-home-<USER>-MotorsGit/memory",
+          "creatio": true
+        }
+      ],
       "gitlabUrl": "https://gitlab.banzait.com",
       "gitlabToken": "${GITLAB_REVIEW_TOKEN}",
       "reviewerUsernames": ["a.tyra"],
@@ -205,7 +213,7 @@ nanobot onboard --config ~/.nanobot-reviewer/config.json --workspace ~/.nanobot-
       "clickupToken": "${CLICKUP_TOKEN}",
       "clickupTeamId": "9015049156",
       "jiraUrl": "https://boards.banzait.com",
-      "lessonsDir": "/home/<USER>/.claude/projects/-home-<USER>-MotorsGit/memory",
+      "peopleDir": "/home/<USER>/.claude/projects/-home-<USER>-MotorsGit/memory/people",
       "telegramBotToken": "${REVIEW_TELEGRAM_BOT_TOKEN}",
       "telegramChatId": "49816954",
       "telegramUserIds": ["49816954"],
@@ -219,6 +227,12 @@ nanobot onboard --config ~/.nanobot-reviewer/config.json --workspace ~/.nanobot-
 
 Пояснения:
 
+- `projects` — все проекты, которые ведёт этот экземпляр. Новый проект: клон в своей папке, запись в
+  `projects`, его папка в `allowedTools`, такой же вебхук в GitLab (п. 8), перезапуск. `name` — короткое
+  имя для команд (`публикуй motors!6308`), после первых ревью его не менять. Если у проекта другой
+  тимлид — указать `telegramChatId` проекта; тимлид должен нажать Start у бота.
+- Учётка GitLab одна на все проекты (токен в `.env` MCP-сервера). При смене учётки новую добавить в
+  `reviewerUsernames`, старую оставить: по ней бот узнаёт прежние треды.
 - `disallowedTools` — обязательная защита: модель не должна публиковать сама, публикует только
   канал после «публикуй». Названия инструментов сверить с `claude mcp list` / `/mcp` на ПК.
 - Синтаксис правил `Write(...)`/`Edit(...)` для пути памяти сверить с документацией Claude Code
@@ -313,14 +327,15 @@ journalctl --user -u nanobot-reviewer -n 50
 3. Через ~90 с после события начнётся ревью; черновик придёт в Telegram с нумерацией действий.
    Ревёрты пропускаются: каждый коммит MR должен называть, что откатывает («This reverts commit …» /
    «This reverts merge request !N»), а изменения MR — быть точно обратными откатываемым, построчно
-   по каждому файлу. Тогда бот только сообщает об этом; иначе ревьюит. Проверить вручную: «проверь !N».
+   по каждому файлу. Тогда бот только сообщает об этом; иначе ревьюит. Проверить вручную: «проверь motors!N».
    После перезапуска бот сам ищет открытые MR (обновлённые за `catchUpDays`, по умолчанию 3 дня), у
    которых нет завершённого ревью текущей версии ветки, и ставит их в очередь — так не теряются
    вебхуки за время простоя и ревью, прерванные перезапуском. Вручную — «проверь новые».
 4. Решение по черновику — `публикуй` (всё), `публикуй 1,3` (выборочно) или `отмена`:
    - ответом (reply) на сообщение черновика или на любой ответ бота по этому ревью;
    - без ответа — если черновик в ожидании один; если их несколько, бот их перечислит;
-   - командой с номером: `публикуй !<iid>/<версия>`, `публикуй !<iid>/<версия> 1,3`, `отмена !<iid>`.
+   - командой с проектом и номером: `публикуй motors!<iid>/<версия>`, `публикуй motors!<iid>/<версия> 1,3`,
+     `отмена motors!<iid>`. Без имени проекта бот ничего не публикует и подсказывает полную команду.
 5. Всё остальное — разговор с ревьюером: «почему считаешь, что флаг не сбрасывается?», «убери
    второе замечание», «проверь ещё descriptor.json».
    - Разговор идёт в сессии Claude того ревью, о котором он: ответом на его сообщение или, без

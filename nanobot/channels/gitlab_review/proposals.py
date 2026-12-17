@@ -17,6 +17,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
+from nanobot.channels.gitlab_review.refs import PROJECT_NAME, MrRef
+
 ACTIONS_FENCE = "gitlab-review-actions"
 DECISION_FENCE = "gitlab-review-decision"
 TELEGRAM_LIMIT = 4000
@@ -30,7 +32,7 @@ _FENCE_RE = re.compile(
     re.DOTALL,
 )
 _COMMAND_RE = re.compile(
-    r"^\s*/?(?P<verb>публикуй|опубликуй|publish|отмена|отмени|cancel)\s+!?(?P<iid>\d+)"
+    rf"^\s*/?(?P<verb>публикуй|опубликуй|publish|отмена|отмени|cancel)\s+(?P<project>{PROJECT_NAME})?\s*!(?P<iid>\d+)"
     r"(?:/(?P<version>\d+))?(?P<items>(?:[\s,]+\d+)*)\s*$",
     re.IGNORECASE,
 )
@@ -83,7 +85,7 @@ class ReviewDraft:
 @dataclass(frozen=True)
 class ApprovalCommand:
     publish: bool
-    iid: int
+    ref: MrRef
     items: tuple[int, ...]
     version: int | None = None
 
@@ -136,7 +138,11 @@ def parse_draft(answer: str) -> ReviewDraft:
 
 
 def parse_command(text: str) -> ApprovalCommand | None:
-    """Recognise «публикуй !6308», «публикуй !6308/2 1,3», «отмена !6308»."""
+    """Recognise «публикуй motors!6308», «публикуй motors!6308/2 1,3», «отмена motors!6308».
+
+    Without a project («публикуй !6308») the project of the result is empty:
+    the caller must refuse it, since MR numbers repeat between projects.
+    """
     match = _COMMAND_RE.match(text or "")
     if match is None:
         return None
@@ -144,13 +150,13 @@ def parse_command(text: str) -> ApprovalCommand | None:
     version = match.group("version")
     return ApprovalCommand(
         publish=match.group("verb").casefold() in _PUBLISH_VERBS,
-        iid=int(match.group("iid")),
+        ref=MrRef(match.group("project") or "", int(match.group("iid"))),
         items=items,
         version=int(version) if version else None,
     )
 
 
-def parse_reply_command(text: str, iid: int, version: int | None) -> ApprovalCommand | None:
+def parse_reply_command(text: str, ref: MrRef, version: int | None) -> ApprovalCommand | None:
     """Recognise «публикуй», «публикуй 1,3», «отмена» sent as a reply to a draft message."""
     match = _REPLY_RE.match(text or "")
     if match is None:
@@ -158,7 +164,7 @@ def parse_reply_command(text: str, iid: int, version: int | None) -> ApprovalCom
     items = tuple(int(item) for item in re.findall(r"\d+", match.group("items") or ""))
     return ApprovalCommand(
         publish=match.group("verb").casefold() in _PUBLISH_VERBS,
-        iid=iid,
+        ref=ref,
         items=items,
         version=version,
     )
@@ -173,13 +179,13 @@ def parse_bare_command(text: str) -> tuple[bool, tuple[int, ...]] | None:
     return match.group("verb").casefold() in _PUBLISH_VERBS, items
 
 
-def parse_chat_answer(answer: str, iid: int | None) -> ChatAnswer:
+def parse_chat_answer(answer: str, project: str, iid: int | None) -> ChatAnswer:
     """Split a conversation answer into its text, a revised draft and a decision."""
     text = answer or ""
     decision: ApprovalCommand | None = None
     decisions = list(_DECISION_RE.finditer(text))
     if decisions:
-        decision = _parse_decision(decisions[-1].group("body"), iid)
+        decision = _parse_decision(decisions[-1].group("body"), project, iid)
         for match in reversed(decisions):
             text = text[: match.start()] + text[match.end():]
     draft: ReviewDraft | None = None
@@ -199,7 +205,7 @@ def parse_chat_answer(answer: str, iid: int | None) -> ChatAnswer:
     return ChatAnswer(text=text.strip(), draft=draft, decision=decision, draft_iid=draft_iid)
 
 
-def _parse_decision(body: str, iid: int | None) -> ApprovalCommand | None:
+def _parse_decision(body: str, project: str, iid: int | None) -> ApprovalCommand | None:
     try:
         data: object = json.loads(body)
     except json.JSONDecodeError:
@@ -221,7 +227,7 @@ def _parse_decision(body: str, iid: int | None) -> ApprovalCommand | None:
     ) if isinstance(raw_items, list) else ()
     return ApprovalCommand(
         publish=kind == "publish",
-        iid=target,
+        ref=MrRef(project, target),
         items=items,
         version=_int(mapping.get("version")),
     )
@@ -246,14 +252,14 @@ def extract_media(text: str) -> tuple[str, list[str]]:
     return re.sub(r"\n{3,}", "\n\n", _MEDIA_RE.sub("", text)).strip(), list(dict.fromkeys(paths))
 
 
-def render_chat(iid: int | None, text: str) -> list[str]:
+def render_chat(ref: MrRef | None, text: str) -> list[str]:
     """A conversation answer, marked with its MR so parallel talks stay apart."""
-    prefix = f"!{iid} · " if iid is not None else ""
+    prefix = f"{ref} · " if ref is not None else ""
     return _chunk(prefix + (text or "(пустой ответ)"))
 
 
 def render_draft(
-    iid: int,
+    ref: MrRef,
     title: str,
     draft: ReviewDraft,
     *,
@@ -262,13 +268,13 @@ def render_draft(
     task: str = "",
 ) -> list[str]:
     """Render a draft as Telegram messages, each within the message size limit."""
-    ref = f"{iid}/{version}"
-    header = f"!{iid} {title}".strip()
+    name = f"{ref}/{version}"
+    header = f"{ref} {title}".strip()
     if web_url:
         header += f"\n{web_url}"
     if task:
         header += f"\n{task}"
-    header += f"\nЧерновик {ref}"
+    header += f"\nЧерновик {name}"
     parts = [header, draft.summary or "(без пояснений)"]
     for number, action in enumerate(draft.actions, start=1):
         text = f"{number}. [{action.label()}]"
@@ -280,15 +286,15 @@ def render_draft(
     if draft.actions:
         parts.append(
             "Ответьте на это сообщение: «публикуй» (всё), «публикуй 1,3» (выборочно) или «отмена». "
-            f"Или командой: «публикуй !{ref}»."
+            f"Или командой: «публикуй {name}»."
         )
     else:
         parts.append("Публиковать нечего.")
     return _chunk("\n\n".join(parts))
 
 
-def render_notice(iid: int, title: str, text: str, *, task: str = "") -> list[str]:
-    header = f"!{iid} {title}".strip() + (f"\n{task}" if task else "")
+def render_notice(ref: MrRef, title: str, text: str, *, task: str = "") -> list[str]:
+    header = f"{ref} {title}".strip() + (f"\n{task}" if task else "")
     return _chunk(header + "\n\n" + text)
 
 

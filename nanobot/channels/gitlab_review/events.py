@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from nanobot.channels.gitlab_review.gitlab_api import is_marked_as_ai
+from nanobot.channels.gitlab_review.refs import MrRef
 
 MERGE_REQUEST_EVENT = "Merge Request Hook"
 NOTE_EVENT = "Note Hook"
@@ -28,14 +29,14 @@ class ReviewCandidate:
     """Webhook activity that may need the reviewer."""
 
     kind: CandidateKind
-    iid: int
+    ref: MrRef
     author_id: int | None = None
     discussion_id: str | None = None
     note_id: int | None = None
     requested: bool = False
 
     @property
-    def debounce_key(self) -> str:
+    def debounce_key(self) -> tuple[MrRef, str]:
         """Group activity that should end in a single review run.
 
         Authors answer remarks one thread after another, a reply often in
@@ -44,25 +45,31 @@ class ReviewCandidate:
         quiet.
         """
         if self.kind == "note" and self.discussion_id:
-            return f"{self.iid}:notes"
-        return f"{self.iid}:mr"
+            return self.ref, "notes"
+        return self.ref, "mr"
 
 
 def parse_event(
     event_type: str | None,
     payload: dict[str, Any],
     *,
-    project_path: str,
+    project_name: Callable[[str], str | None],
     is_reviewer: Callable[[str | None], bool],
 ) -> ReviewCandidate | None:
-    """Return a candidate, or ``None`` when the event can never concern the reviewer."""
+    """Return a candidate, or ``None`` when the event can never concern the reviewer.
+
+    ``project_name`` gives the short name of the project at a GitLab path, or
+    ``None`` for a project the reviewer does not serve.
+    """
     normalized = event_type.strip() if isinstance(event_type, str) else ""
-    if _project_path(payload) != project_path:
+    path = _project_path(payload)
+    project = project_name(path) if path is not None else None
+    if project is None:
         return None
     if normalized == MERGE_REQUEST_EVENT:
-        return _parse_merge_request(payload)
+        return _parse_merge_request(project, payload)
     if normalized == NOTE_EVENT:
-        return _parse_note(payload, is_reviewer=is_reviewer)
+        return _parse_note(project, payload, is_reviewer=is_reviewer)
     return None
 
 
@@ -73,7 +80,7 @@ def is_draft(attributes: Mapping[str, Any]) -> bool:
     return isinstance(title, str) and title.strip().casefold().startswith(_DRAFT_TITLE_PREFIXES)
 
 
-def _parse_merge_request(payload: dict[str, Any]) -> ReviewCandidate | None:
+def _parse_merge_request(project: str, payload: dict[str, Any]) -> ReviewCandidate | None:
     attributes = _mapping(payload.get("object_attributes"))
     if attributes is None:
         return None
@@ -81,20 +88,20 @@ def _parse_merge_request(payload: dict[str, Any]) -> ReviewCandidate | None:
     if iid is None:
         return None
     if attributes.get("action") in _CLOSING_ACTIONS:
-        return ReviewCandidate(kind="closed", iid=iid)
+        return ReviewCandidate(kind="closed", ref=MrRef(project, iid))
     if attributes.get("action") not in _REVIEW_ACTIONS:
         return None
     if is_draft(attributes):
         return None
     return ReviewCandidate(
         kind="merge_request",
-        iid=iid,
+        ref=MrRef(project, iid),
         author_id=_positive_int(attributes.get("author_id")),
     )
 
 
 def _parse_note(
-    payload: dict[str, Any], *, is_reviewer: Callable[[str | None], bool]
+    project: str, payload: dict[str, Any], *, is_reviewer: Callable[[str | None], bool]
 ) -> ReviewCandidate | None:
     attributes = _mapping(payload.get("object_attributes"))
     merge_request = _mapping(payload.get("merge_request"))
@@ -118,7 +125,7 @@ def _parse_note(
         return None
     return ReviewCandidate(
         kind="note",
-        iid=iid,
+        ref=MrRef(project, iid),
         author_id=_positive_int(merge_request.get("author_id")),
         discussion_id=discussion_id,
         note_id=_positive_int(attributes.get("id")),

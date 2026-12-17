@@ -8,6 +8,7 @@ from nanobot.channels.gitlab_review.events import (
     ReviewCandidate,
     parse_event,
 )
+from nanobot.channels.gitlab_review.refs import MrRef
 
 PROJECT = "astana-group/astana-motors"
 
@@ -17,7 +18,7 @@ def _is_reviewer(name: str | None) -> bool:
 
 
 def _parse(event: str, payload: dict[str, Any]) -> ReviewCandidate | None:
-    return parse_event(event, payload, project_path=PROJECT, is_reviewer=_is_reviewer)
+    return parse_event(event, payload, project_name={PROJECT: "motors"}.get, is_reviewer=_is_reviewer)
 
 
 def _mr(action: str = "open", **attributes: Any) -> dict[str, Any]:
@@ -46,8 +47,8 @@ def _note(username: str = "developer", **attributes: Any) -> dict[str, Any]:
 def test_opened_merge_request_is_a_candidate(action: str) -> None:
     candidate = _parse(MERGE_REQUEST_EVENT, _mr(action))
 
-    assert candidate == ReviewCandidate(kind="merge_request", iid=42, author_id=7)
-    assert candidate.debounce_key == "42:mr"
+    assert candidate == ReviewCandidate(kind="merge_request", ref=MrRef("motors", 42), author_id=7)
+    assert candidate.debounce_key == (MrRef("motors", 42), "mr")
 
 
 @pytest.mark.parametrize("action", ["update", "approved"])
@@ -59,8 +60,8 @@ def test_other_merge_request_actions_are_ignored(action: str) -> None:
 def test_merged_or_closed_merge_request_is_a_closing_candidate(action: str) -> None:
     candidate = _parse(MERGE_REQUEST_EVENT, _mr(action, draft=True))
 
-    assert candidate == ReviewCandidate(kind="closed", iid=42)
-    assert candidate.debounce_key == "42:mr"
+    assert candidate == ReviewCandidate(kind="closed", ref=MrRef("motors", 42))
+    assert candidate.debounce_key == (MrRef("motors", 42), "mr")
 
 
 @pytest.mark.parametrize(
@@ -85,7 +86,7 @@ def test_note_is_a_candidate_per_thread() -> None:
     assert candidate.kind == "note"
     assert candidate.discussion_id == "abc123"
     assert candidate.note_id == 900
-    assert candidate.debounce_key == "42:notes"
+    assert candidate.debounce_key == (MrRef("motors", 42), "notes")
 
 
 def test_reviewer_own_note_is_ignored() -> None:

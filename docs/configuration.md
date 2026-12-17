@@ -1840,7 +1840,23 @@ runs in code, not in the prompt.
       "enabled": true,
       "webhookSecretToken": "${GITLAB_WEBHOOK_TOKEN}",
       "port": 3980,
-      "projectPath": "astana-group/astana-motors",
+      "projects": [
+        {
+          "name": "motors",
+          "path": "astana-group/astana-motors",
+          "repoDir": "/home/me/review/motors",
+          "lessonsDir": "/home/me/.claude/projects/-home-me-review-motors/memory",
+          "creatio": true
+        },
+        {
+          "name": "bank",
+          "path": "group/subgroup/bank",
+          "repoDir": "/home/me/review/bank",
+          "skill": "review-bank",
+          "telegramChatId": "555",
+          "autoPublish": false
+        }
+      ],
       "gitlabMcpCommand": ["bun", "/home/me/mcp/gitlab-mcp-server/dist/server.js"],
       "clickupMcpCommand": ["bun", "/home/me/mcp/clickup-mcp/dist/server.js"],
       "reviewerUsernames": ["a.tyra"],
@@ -1851,23 +1867,39 @@ runs in code, not in the prompt.
 }
 ```
 
-| Setting | Default | Description |
+One channel serves every project listed in `projects`; webhooks of other projects are ignored.
+MR numbers repeat between projects, so an MR is always named with its project: `motors!6308`.
+
+| Project setting | Default | Description |
 |---------|---------|-------------|
+| `name` | — | **Required.** Short name people type and records are kept under: latin letters, digits, `-`, `_`. Do not rename a project that already has reviews. |
+| `path` | — | **Required.** `path_with_namespace` in GitLab, subgroups included. |
+| `repoDir` | — | **Required.** The clone its reviews run in. Give every project its own and allow it in the provider's `allowedTools`. |
+| `skill` | `review-gitlab-mrs` | The review skill to run. |
+| `lessonsDir` | `""` | The project's memory directory. Notes there tagged with `applies_to` / `keywords` that match the MR's changes are put into the prompt. Empty disables it. |
+| `telegramChatId`, `telegramUserIds` | the channel's | Who decides about this project, usually its team lead. Drafts and notices of the project go only there, and from there only this chat's projects can be seen, published or asked about. With a chat of its own the project does not inherit `telegramUserIds`. A person must press Start in the bot first. |
+| `autoApprove`, `autoPublish` | the channel's | Override the channel's value for this project. |
+| `creatio` | `false` | Check Creatio packages in code: stale `ModifiedOnUtc` and wrong schema titles. |
+
+This separates what the channel shows and does. It does not separate files: every run works under
+the same system user, so an agent allowed to run arbitrary code can read another project's clone.
+
+| Channel setting | Default | Description |
+|---------|---------|-------------|
+| `projects` | — | **Required.** The projects, see above. |
 | `webhookSecretToken` | — | **Required.** Must match the webhook's *Secret token* in GitLab. |
 | `gitlabMcpCommand` | — | **Required.** Command and arguments that start the GitLab MCP server over stdio. Reads go through its `gitlab_api_get` tool, approved actions through its write tools. |
 | `reviewerUsernames` | — | **Required.** The reviewer's GitLab usernames. Their notes never wake the bot, which prevents a reply loop. |
 | `reviewOwnMergeRequests` | `false` | Also review merge requests the reviewer authored. An approval of such an MR is never drafted nor published. |
 | `autoApprove` | `false` | Approve without asking when the review's only proposal is the approval. Code checks first that the MR is open, not a draft, not the reviewer's, unchanged since the review, without conflicts and without an unresolved thread the reviewer opened (other people's threads do not hold it back); a manual «публикуй» applies the same checks and also skips an approval that sits beside a remark of the same draft; otherwise the draft goes to Telegram with the reason. Telegram gets a notice either way. |
-| `lessonsDir` | `""` | The reviewer's memory directory. Notes there tagged with `applies_to` / `keywords` that match the MR's changes are put into the prompt. Empty disables it. |
 | `lessonsBudgetChars` | `40000` | How much lesson text goes into one prompt; further matches are listed by name only. |
 | `clickupMcpCommand` | `[]` | Command and arguments that start the ClickUp MCP server. Every draft and notice names the MR's tasks (keys from its title and description, not the branch — a branch can hold commits of several tasks) with their ClickUp names and links, read with its `clickup_get_task` tool. |
 | `jiraUrl` | `""` | Base URL for tasks ClickUp does not know (e.g. keys from before a migration): they get a `<jiraUrl>/browse/<KEY>` link without a name. |
 | `taskKeyPattern` | `[A-Z][A-Z0-9]+-\d+` | Regular expression that finds the task key. |
-| `telegramBotToken`, `telegramChatId` | — | **Required.** Drafts go to this one chat; approvals are accepted only from it. In a private chat only its owner can approve. |
+| `telegramBotToken`, `telegramChatId` | — | **Required.** The chat of the reviewer's owner: it gets what concerns the whole reviewer (VPN, developer profiles) and the drafts of projects without a chat of their own. In a private chat only its owner can approve. |
 | `telegramUserIds` | `[]` | Telegram user ids allowed to approve. **Required** when `telegramChatId` is a group (negative id): there the chat id says nothing about the sender. |
 | `host`, `port`, `webhookPath` | `127.0.0.1`, `3980`, `/gitlab/webhook` | Listener address. Expose it through a reverse proxy or Tailscale Funnel rather than binding to all interfaces. |
-| `projectPath` | `astana-group/astana-motors` | Webhooks from other projects are ignored. |
-| `chatId` | `gitlab-review` | Session prefix; each MR gets `gitlab-review:<iid>`. |
+| `chatId` | `gitlab-review` | Session prefix; each MR gets `gitlab-review:<project>!<iid>`. |
 | `debounceSeconds` | `90` | Quiet period per thread (or MR) before a run, so a reply posted as several notes yields one run. |
 | `maxRunsPerMrPerHour` | `6` | Hard cap on runs per MR; extra events are reported to Telegram and dropped. |
 | `reviewTimeoutS` | `3900` | How long one review may run. After that the agent turn is stopped (`/stop`), and an answer that still arrives is not turned into a draft. |
@@ -1889,17 +1921,19 @@ What starts a run (checked against live GitLab state, after the debounce):
 
 Runs are processed one at a time, so two reviews never share a repository clone.
 
-The agent runs the `review-gitlab-mrs` skill in **draft mode** and ends with a
+The agent runs the project's `skill` in **draft mode** and ends with a
 `gitlab-review-actions` block (inline comment, thread reply, general note,
 approve). The prompt never starts with `/`, because nanobot's command router
 would answer it as an unknown command. The channel shows the draft in Telegram
-as `<iid>/<version>`. The simplest way to answer is to reply to the draft message itself with
+as `<project>!<iid>/<version>`. The simplest way to answer is to reply to the draft message itself with
 `публикуй`, `публикуй 1,3` or `отмена` — the reply names exactly that draft and version, so
 several drafts can wait in the chat and be answered in any order. Full commands work too:
 
-- `публикуй !<iid>/<version>` — publish everything;
-- `публикуй !<iid>/<version> 1,3` — publish selected items (the rest are dropped);
-- `отмена !<iid>` — drop the draft.
+- `публикуй <project>!<iid>/<version>` — publish everything;
+- `публикуй <project>!<iid>/<version> 1,3` — publish selected items (the rest are dropped);
+- `отмена <project>!<iid>` — drop the draft.
+
+Without the project (`публикуй !6308`) nothing is published: the channel answers with the full command.
 
 The version may be omitted until a newer draft of the same MR replaces the one
 you were reading; after that a command without it, or with an old one, is
@@ -1913,7 +1947,7 @@ with several waiting, the channel lists them instead.
 «This reverts commit …» or GitLab's «This reverts merge request !N» trailer) and
 whose changes are the exact inverse of that, line for line per file, is not
 reviewed; the channel only says so in Telegram. A diff GitLab cut short, or any
-extra change, gets a normal review. `проверь !N` asks for a review of any MR.
+extra change, gets a normal review. `проверь <project>!N` asks for a review of any MR.
 
 **Lessons weighed by Jev.** With `jevApiKey` (TypeSafe) set, the lessons picked by
 tags are sent to Jev together with the MR (title, description, changed files,
@@ -1924,7 +1958,7 @@ reached, the tag-based choice is used as before.
 
 **Attachments.** `attachmentsDir` names a folder the agent may read (add
 `Read(<dir>/**)` to the provider's `allowedTools`). The prompts then tell it to
-download task and MR screenshots into `<dir>/<MR number>/`, open them, and say
+download task and MR screenshots into `<dir>/<project>/<MR number>/`, open them, and say
 plainly when one cannot be opened instead of reading any other file.
 
 **Catching up.** GitLab does not retry ordinary webhooks, and a restart drops
@@ -1949,14 +1983,16 @@ acted on, and never acts in the same answer as a revised draft you have not
 seen yet.
 
 **Archive.** Every review, its drafts, your decisions and the conversation are
-stored in `state.sqlite3` and exported as one Markdown file per review into
-`gitlab_review/archive/` next to it. A question naming an MR (`!6318`) or a
+stored in `projects.sqlite3` and exported as one Markdown file per review into
+`gitlab_review/archive/<project>/` next to it. The `state.sqlite3` of a reviewer that served a
+single project is copied into it once, at the first start, under the first project of the list;
+the old file stays untouched. A question naming an MR (`!6318`) or a
 task key brings the matching archive entries into the prompt; for anything
 else the agent searches the archive directory, so add it to `allowedTools`
 (`Read(<runtime>/gitlab_review/archive/**)`).
 
-**Developer profiles.** With `lessonsDir` set (or `peopleDir` explicitly), the
-reviewer keeps a profile per developer in `<lessonsDir>/people/<username>.md`,
+**Developer profiles.** With `peopleDir` set, the
+reviewer keeps a profile per developer, shared by all projects, in `<peopleDir>/<username>.md`,
 built the way nanobot's Dream builds `USER.md`, in two steps:
 
 1. *Evidence.* A review, a thread reply or a conversation may end with a
@@ -2007,7 +2043,7 @@ selection is made in code so a lesson about the code under review is never misse
 the model did not open it. If fetching the diff fails, the review runs without lessons. Deliveries are
 de-duplicated by `X-Gitlab-Event-UUID`, so a GitLab retry cannot start a second run.
 
-In GitLab, add the project webhook with **Merge request events** and **Comments**
+In GitLab, add the same webhook to every project (or once to their group, if the GitLab plan has group webhooks) with **Merge request events** and **Comments**
 enabled, and set *Secret token* to `webhookSecretToken`. Use a separate Telegram
 bot for this channel.
 

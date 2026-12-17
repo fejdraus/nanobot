@@ -336,6 +336,17 @@ async def test_requested_session_is_started_then_resumed(monkeypatch: pytest.Mon
 
 
 @pytest.mark.asyncio
+async def test_session_runs_in_the_folder_the_turn_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _patch_spawn(monkeypatch, _FakeProcess())
+    with _in_session({"claude_cli": {"session_id": SESSION, "cwd": "W:/other"}}):
+        await _provider(cwd="W:/repo").chat([{"role": "user", "content": "review"}])
+    assert seen["cwd"] == "W:/other"
+    with _in_session({"claude_cli": {"session_id": SESSION}}):
+        await _provider(cwd="W:/repo").chat([{"role": "user", "content": "review"}])
+    assert seen["cwd"] == "W:/repo"
+
+
+@pytest.mark.asyncio
 async def test_memory_compaction_inside_a_turn_leaves_the_turn_session_free(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -364,7 +375,7 @@ async def test_malformed_session_id_never_reaches_argv(monkeypatch: pytest.Monke
 async def test_lost_session_is_started_afresh_under_the_same_id(monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[list[str]] = []
 
-    async def _run(self: ClaudeCLIProvider, args: list[str], prompt: str) -> Any:
+    async def _run(self: ClaudeCLIProvider, args: list[str], prompt: str, cwd: str | None = None) -> Any:
         runs.append(args)
         if "--resume" in args:
             raise ClaudeCLIError(f"Claude Code CLI exited with 1: No conversation found with session ID: {SESSION}")

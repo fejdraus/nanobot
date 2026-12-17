@@ -23,8 +23,10 @@ def validate(values: dict[str, Any], _context: ChannelValidationContext) -> dict
                 "Review settings",
                 "pass",
                 f"Listening on {config.host}:{config.port}{config.webhook_path} "
-                f"for {config.project_path}; drafts go to Telegram chat "
-                f"{config.telegram_chat_id}; reviewer: {', '.join(config.reviewer_usernames)}",
+                "for " + ", ".join(
+                    f"{project.name} ({project.path}, drafts go to Telegram chat {project.telegram_chat_id})"
+                    for project in config.projects
+                ) + f"; reviewer: {', '.join(config.reviewer_usernames)}",
             )
         )
     checks.append(
@@ -32,7 +34,7 @@ def validate(values: dict[str, Any], _context: ChannelValidationContext) -> dict
             "gitlab_project",
             "GitLab webhook settings",
             "skipped",
-            "Enable Merge request events and Comments on the project webhook and set "
+            "Enable Merge request events and Comments on the webhook of every project and set "
             "webhookSecretToken as its Secret token. The token is verified on the first "
             "delivered webhook.",
         )
