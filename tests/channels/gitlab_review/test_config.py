@@ -49,14 +49,14 @@ def _project(**values: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     "values",
-    [{"path": "nogroup"}, {"path": "/x"}, {"path": "x/"}, {"name": "a b"}, {"name": "a!1"}, {"repoDir": " "}],
+    [{"path": "nogroup"}, {"path": "/x"}, {"path": "x/"}, {"name": "a b"}, {"name": "a!1"}, {"displayName": "A!1"}, {"repoDir": " "}],
 )
 def test_malformed_project_is_rejected(values: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         GitLabReviewConfig.model_validate({**FULL, "projects": [_project(**values)]})
 
 
-@pytest.mark.parametrize("repeated", [{"name": "Motors"}, {"path": "astana-group/astana-motors"}])
+@pytest.mark.parametrize("repeated", [{"name": "Motors"}, {"displayName": "Motors"}, {"path": "astana-group/astana-motors"}])
 def test_projects_must_differ(repeated: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="unique"):
         GitLabReviewConfig.model_validate({**FULL, "projects": [*FULL["projects"], _project(**repeated)]})

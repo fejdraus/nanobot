@@ -35,11 +35,15 @@ class GitLabReviewProject(Base):
     a project with a chat of its own never inherits approvers from there.
     ``autoApprove`` and ``autoPublish`` fall back to the channel's values.
 
+    ``displayName`` is what messages call the project (``Astana Motors !6308``);
+    commands accept it as well as ``name``.
+
     ``creatio`` turns on the checks of Creatio packages (stale ModifiedOnUtc,
     schema titles).
     """
 
     name: str
+    display_name: str = ""
     path: str
     repo_dir: str
     skill: str = "review-gitlab-mrs"
@@ -56,6 +60,14 @@ class GitLabReviewProject(Base):
         name = value.strip()
         if re.fullmatch(PROJECT_NAME, name) is None:
             raise ValueError("project name may hold only latin letters, digits, '-' and '_'")
+        return name
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        name = " ".join(value.split())
+        if "!" in name:
+            raise ValueError("display name must not contain '!'")
         return name
 
     @field_validator("path")
@@ -80,6 +92,11 @@ class GitLabReviewProject(Base):
 
     def is_approver(self, chat_id: str, sender_id: str) -> bool:
         return _is_approver(self.telegram_chat_id, self.telegram_user_ids, chat_id, sender_id)
+
+    @property
+    def title(self) -> str:
+        """What messages call the project."""
+        return self.display_name or self.name
 
 
 class GitLabReviewConfig(Base):
@@ -182,10 +199,12 @@ class GitLabReviewConfig(Base):
     @field_validator("projects")
     @classmethod
     def validate_projects(cls, value: list[GitLabReviewProject]) -> list[GitLabReviewProject]:
-        for key, label in (("name", "names"), ("path", "paths")):
-            seen = [str(getattr(project, key)).casefold() for project in value]
-            if len(set(seen)) != len(seen):
-                raise ValueError(f"project {label} must be unique")
+        names = [name for project in value for name in {project.name.casefold(), project.title.casefold()}]
+        if len(set(names)) != len(names):
+            raise ValueError("project names must be unique")
+        paths = [project.path.casefold() for project in value]
+        if len(set(paths)) != len(paths):
+            raise ValueError("project paths must be unique")
         return value
 
     @field_validator(

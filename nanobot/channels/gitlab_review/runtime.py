@@ -329,6 +329,24 @@ class GitLabReviewChannel(BaseChannel):
         """The Telegram chat that decides about *project*."""
         return self.config.project(project).telegram_chat_id
 
+    def _label(self, ref: MrRef) -> str:
+        """How messages name an MR: ``Astana Motors !6308``, or ``motors!6308`` without a display name."""
+        display = self.config.project(ref.project).display_name
+        return f"{display} !{ref.iid}" if display else str(ref)
+
+    def _short_names(self, text: str, projects: tuple[str, ...]) -> str:
+        """*text* with ``Astana Motors !6308`` turned into ``motors!6308``, as commands are written."""
+        shown = {
+            project.display_name.casefold(): project.name
+            for project in map(self.config.project, projects) if project.display_name
+        }
+        if not shown:
+            return text
+        names = "|".join(re.escape(name) for name in sorted(shown, key=len, reverse=True))
+        return re.sub(
+            rf"(?<!\w)({names})\s*!(?=\d)", lambda match: f"{shown[match.group(1).casefold()]}!", text, flags=re.IGNORECASE
+        )
+
     async def start(self) -> None:
         self.config.validate_runtime()
         _check_bot_commands()
@@ -424,7 +442,7 @@ class GitLabReviewChannel(BaseChannel):
             await self._tell_safe(
                 self._chat(ref.project),
                 render_notice(
-                    ref, "", "Ответ ревью пришёл после таймаута; черновик не сохранён."
+                    self._label(ref), "", "Ответ ревью пришёл после таймаута; черновик не сохранён."
                 )
             )
             return
@@ -492,14 +510,14 @@ class GitLabReviewChannel(BaseChannel):
             except Exception as exc:
                 self.logger.exception("{}: catch-up failed", project.name)
                 if asked:
-                    await self._tell_safe(chat, [f"{project.name}: проверка новых MR не удалась: {exc}"])
+                    await self._tell_safe(chat, [f"{project.title}: проверка новых MR не удалась: {exc}"])
                 continue
             if found:
                 await self._tell_safe(chat, [f"{lead} (за {days} дн.), ставлю в очередь:\n" + "\n".join(found)])
             else:
                 clean.append(project)
         if asked and clean:
-            names = ", ".join(project.name for project in clean)
+            names = ", ".join(project.title for project in clean)
             await self._tell_safe(
                 clean[0].telegram_chat_id, [f"{names}: открытых MR без ревью за последние {days} дн. нет."]
             )
@@ -522,7 +540,7 @@ class GitLabReviewChannel(BaseChannel):
             if self._state.reviewed_head(ref, sha):
                 continue
             self._queue.put_nowait(ReviewCandidate(kind="merge_request", ref=ref))
-            found.append(f"{ref} {str(mr.get('title') or '')[:70]}".rstrip())
+            found.append(f"{self._label(ref)} {str(mr.get('title') or '')[:70]}".rstrip())
         return found
 
     async def _watch_vpn(self) -> None:
@@ -740,7 +758,7 @@ class GitLabReviewChannel(BaseChannel):
         stored = self._state.load_draft(ref)
         if stored is None:
             return
-        await self._tell(self._chat(ref.project), [f"{ref}/{stored.version}: публикую сам — включена автопубликация."])
+        await self._tell(self._chat(ref.project), [f"{self._label(ref)}/{stored.version}: публикую сам — включена автопубликация."])
         await self.publish(ApprovalCommand(True, ref, (), stored.version))
 
     async def _approve_unattended(self, ref: MrRef, pending: _PendingRun) -> str | None:
@@ -792,7 +810,7 @@ class GitLabReviewChannel(BaseChannel):
             f"{draft.summary or 'Замечаний нет.'}\n\n"
             f"Замечаний нет — апрув поставлен автоматически на {pending.head_sha[:10]}."
         )
-        chunks = render_notice(ref, pending.title, text, task=pending.task)
+        chunks = render_notice(self._label(ref), pending.title, text, task=pending.task)
         message_ids = await self._tell(self._chat(ref.project), chunks)
         if pending.review_id is not None:
             self._state.record_review_messages(pending.review_id, self._chat(ref.project), message_ids)
@@ -814,6 +832,7 @@ class GitLabReviewChannel(BaseChannel):
             web_url=pending.web_url,
             version=version,
             task=pending.task,
+            name=self._label(ref),
         )
         message_ids = await self._tell(self._chat(ref.project), chunks)
         if draft.actions and message_ids:
@@ -927,7 +946,7 @@ class GitLabReviewChannel(BaseChannel):
         delay = max((at - datetime.now()).total_seconds(), 0.0) + 5
         self._deferred[key] = self._loop.call_later(delay, self._enqueue, key, candidate)
         await self._tell(self._chat(info.ref.project), render_notice(
-            info.ref,
+            self._label(info.ref),
             info.title,
             f"Лимит запусков ревью на этот MR за час исчерпан. Проверю в {at:%H:%M}; "
             "что придёт до этого, войдёт в ту же проверку.",
@@ -959,7 +978,7 @@ class GitLabReviewChannel(BaseChannel):
                 else:
                     self.logger.exception("review of MR {} failed", item.ref)
                     await self._tell_safe(
-                        self._chat(item.ref.project), render_notice(item.ref, "", f"Ревью не выполнено: {exc}")
+                        self._chat(item.ref.project), render_notice(self._label(item.ref), "", f"Ревью не выполнено: {exc}")
                     )
             finally:
                 self._queue.task_done()
@@ -983,7 +1002,7 @@ class GitLabReviewChannel(BaseChannel):
             reverted = await self._reverted_by(info.ref)
             if reverted:
                 await self._tell(chat, [
-                    f"{info.ref} — ревёрт {', '.join(reverted)}, ревью пропущено. "
+                    f"{self._label(info.ref)} — ревёрт {', '.join(reverted)}, ревью пропущено. "
                     f"Проверить всё же: «проверь {info.ref}»."
                 ])
                 return
@@ -1034,7 +1053,7 @@ class GitLabReviewChannel(BaseChannel):
                 elif decision.action in ("notify", "ask"):
                     text = f"{decision.reason}.\nТред {discussion_id}, {decision.note_author}:\n{decision.note_body}"
                     await self._tell(
-                        chat, render_notice(info.ref, info.title, text, task=await self._task_line(info))
+                        chat, render_notice(self._label(info.ref), info.title, text, task=await self._task_line(info))
                     )
                 else:
                     answers.append((discussion_id, decision.note_author, decision.note_body))
@@ -1304,7 +1323,7 @@ class GitLabReviewChannel(BaseChannel):
             await self._tell(
                 self._chat(info.ref.project),
                 render_notice(
-                    info.ref, info.title, "Ревью не завершилось за отведённое время и остановлено."
+                    self._label(info.ref), info.title, "Ревью не завершилось за отведённое время и остановлено."
                 )
             )
 
@@ -1413,7 +1432,7 @@ class GitLabReviewChannel(BaseChannel):
         owner = self.config.is_owner(message.chat_id, message.sender_id)
         if not projects and not owner:
             return
-        text = message.text or ""
+        text = self._short_names(message.text or "", projects)
         if not text.strip():
             return
         chat = message.chat_id
@@ -1489,7 +1508,7 @@ class GitLabReviewChannel(BaseChannel):
             return
         self._queue.put_nowait(ReviewCandidate(kind="merge_request", ref=ref, requested=True))
         busy = " после текущей работы" if self._pending else ""
-        await self._tell(chat, [f"{ref}: запускаю ревью{busy}."])
+        await self._tell(chat, [f"{self._label(ref)}: запускаю ревью{busy}."])
 
     async def _run_bot_command(
         self, name: str, argument: str, *, chat: str, projects: tuple[str, ...], owner: bool
@@ -1532,18 +1551,18 @@ class GitLabReviewChannel(BaseChannel):
         })
         deferred = sorted({ref for ref, _ in self._deferred if ref.project in projects})
         lines = [
-            "Сейчас проверяю: " + (", ".join(map(str, running)) if running else "ничего"),
+            "Сейчас проверяю: " + (", ".join(map(self._label, running)) if running else "ничего"),
             f"В очереди: {self._queue.qsize()}",
             f"Ждут решения: {len(self._state.pending_drafts(list(projects)))} черновиков",
         ]
         if deferred:
-            lines.append("Отложено из-за лимита: " + ", ".join(map(str, deferred)))
+            lines.append("Отложено из-за лимита: " + ", ".join(map(self._label, deferred)))
         if owner and self.config.vpn_control:
             lines.append(f"VPN: {await vpn_request(self.config.vpn_control, 'status')}")
         for name in projects:
             project = self.config.project(name)
             lines.append(
-                f"{name}: автоапрув {'включён' if project.auto_approve else 'выключен'}, "
+                f"{project.title}: автоапрув {'включён' if project.auto_approve else 'выключен'}, "
                 f"автопубликация {'включена' if project.auto_publish else 'выключена'}"
             )
         return "\n".join(lines)
@@ -1586,7 +1605,7 @@ class GitLabReviewChannel(BaseChannel):
     def _describe_draft(self, ref: MrRef, version: int) -> str:
         review = self._state.latest_review(ref)
         title = f" {review.title}" if review is not None and review.title else ""
-        return f"{ref}/{version}{title}"
+        return f"{self._label(ref)}/{version}{title}"
 
     async def apply_command(self, command: ApprovalCommand, text: str = "") -> None:
         """Publish or cancel a draft, and file the decision in the archive."""
@@ -1598,16 +1617,16 @@ class GitLabReviewChannel(BaseChannel):
             stored = self._state.load_draft(ref)
             if stored is not None and stored.version != command.version:
                 await self._tell(chat, [
-                    f"{ref}: черновик {ref}/{command.version} уже заменён, "
+                    f"{self._label(ref)}: черновик {ref}/{command.version} уже заменён, "
                     f"актуальный — {ref}/{stored.version}. Ничего не отменено."
                 ])
                 return
         if not command.publish:
             if self._state.load_draft(ref) is None:
-                await self._tell(chat, [f"{ref}: нет черновика для отмены."])
+                await self._tell(chat, [f"{self._label(ref)}: нет черновика для отмены."])
                 return
             self._state.delete_draft(ref)
-            message_ids = await self._tell(chat, [f"{ref}: черновик отменён, ничего не опубликовано."])
+            message_ids = await self._tell(chat, [f"{self._label(ref)}: черновик отменён, ничего не опубликовано."])
             if review is not None:
                 self._state.set_review_status(review.id, "draft cancelled")
                 self._state.record_review_messages(review.id, chat, message_ids)
@@ -1623,7 +1642,10 @@ class GitLabReviewChannel(BaseChannel):
         assert self._loop is not None
         named = [
             name for name in request.projects
-            if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", request.text, re.IGNORECASE)
+            if any(
+                re.search(rf"(?<![\w-]){re.escape(known)}(?![\w-])", request.text, re.IGNORECASE)
+                for known in (name, self.config.project(name).title)
+            )
         ]
         scope = named if len(named) == 1 else list(request.projects)
         target: ReviewRecord | None = None
@@ -1770,7 +1792,7 @@ class GitLabReviewChannel(BaseChannel):
         if pending.ref is not None:
             if iid is None or iid == pending.ref.iid:
                 return ""
-            return f"Черновик назван для !{iid}, а разговор о {pending.ref}. Не сохранён — уточните MR."
+            return f"Черновик назван для !{iid}, а разговор о {self._label(pending.ref)}. Не сохранён — уточните MR."
         if iid is None:
             return "Предложенные действия не сохранены: не указан MR. Напишите, к какому MR они относятся."
         ref = MrRef(pending.project, iid)
@@ -1799,7 +1821,9 @@ class GitLabReviewChannel(BaseChannel):
         )
         problem = await self._bind_draft(parsed.draft_iid, pending) if parsed.draft is not None else ""
         text, files = extract_media(parsed.text) if self.config.reports_dir else (parsed.text, [])
-        message_ids = await self._tell(chat, render_chat(pending.ref, text)) if text or not files else []
+        message_ids = await self._tell(chat, render_chat(
+            self._label(pending.ref) if pending.ref is not None else None, text
+        )) if text or not files else []
         for name in files:
             message_ids += await self._send_report(pending.project, name)
         if pending.review_id is not None:
@@ -1824,14 +1848,14 @@ class GitLabReviewChannel(BaseChannel):
                 self._state.delete_draft(pending.ref)
                 if pending.review_id is not None:
                     self._state.set_review_status(pending.review_id, "draft withdrawn")
-                await self._tell(chat, [f"{pending.ref}: черновик снят, публиковать нечего."])
+                await self._tell(chat, [f"{self._label(pending.ref)}: черновик снят, публиковать нечего."])
 
         decision = parsed.decision
         if decision is None:
             return
         if parsed.draft is not None:
             await self._tell(chat, [
-                f"{decision.ref}: сначала посмотрите новую версию черновика, потом ответьте на неё."
+                f"{self._label(decision.ref)}: сначала посмотрите новую версию черновика, потом ответьте на неё."
             ])
             return
         if decision.version is None:
@@ -1841,7 +1865,7 @@ class GitLabReviewChannel(BaseChannel):
                     decision.publish, decision.ref, decision.items, stored.version
                 )
         action = "публикую" if decision.publish else "отменяю"
-        await self._tell(chat, [f"{decision.ref}: {action} по вашему «{pending.user_text[:200]}»."])
+        await self._tell(chat, [f"{self._label(decision.ref)}: {action} по вашему «{pending.user_text[:200]}»."])
         await self.apply_command(decision)
 
     async def publish(self, command: ApprovalCommand) -> None:
@@ -1849,31 +1873,31 @@ class GitLabReviewChannel(BaseChannel):
         chat = self._chat(command.ref.project)
         stored = self._state.load_draft(command.ref)
         if stored is None:
-            await self._tell(chat, [f"{command.ref}: нет черновика для публикации."])
+            await self._tell(chat, [f"{self._label(command.ref)}: нет черновика для публикации."])
             return
         current = f"{command.ref}/{stored.version}"
         if command.version is not None and command.version != stored.version:
             await self._tell(chat, [
-                f"{command.ref}: черновик {command.ref}/{command.version} уже заменён, "
+                f"{self._label(command.ref)}: черновик {command.ref}/{command.version} уже заменён, "
                 f"актуальный — {current}. Ничего не опубликовано."
             ])
             return
         if command.version is None and stored.replaced:
             await self._tell(chat, [
-                f"{command.ref}: черновик обновлялся. Укажите версию: «публикуй {current}»."
+                f"{self._label(command.ref)}: черновик обновлялся. Укажите версию: «публикуй {current}»."
             ])
             return
         reviewed_sha, actions = stored.head_sha, stored.actions
         selected = self._select(actions, command.items)
         if isinstance(selected, str):
-            await self._tell(chat, [f"{command.ref}: {selected}"])
+            await self._tell(chat, [f"{self._label(command.ref)}: {selected}"])
             return
 
         info = await self._merge_request(command.ref)
         if not info.open:
             await self._withdraw_draft(
                 command.ref,
-                f"{command.ref}: MR уже {info.state_label}. Черновик снят, ничего не опубликовано.",
+                f"{self._label(command.ref)}: MR уже {info.state_label}. Черновик снят, ничего не опубликовано.",
                 f"draft withdrawn: MR {info.state}",
             )
             return
@@ -1882,7 +1906,7 @@ class GitLabReviewChannel(BaseChannel):
         if moved and all(action.type in _TIED_TO_CODE for _, action in selected):
             await self._withdraw_draft(
                 command.ref,
-                f"{command.ref}: ветка изменилась после ревью "
+                f"{self._label(command.ref)}: ветка изменилась после ревью "
                 f"({reviewed_sha[:10]} → {info.head_sha[:10]}). "
                 "Черновик снят, ничего не опубликовано.",
                 "draft withdrawn: branch moved",
@@ -1926,7 +1950,7 @@ class GitLabReviewChannel(BaseChannel):
             )
         if len(selected) < len(actions):
             report.append("Остальные пункты черновика сняты.")
-        summary = f"{command.ref}:\n" + "\n".join(report)
+        summary = f"{self._label(command.ref)}:\n" + "\n".join(report)
         if review is not None:
             self._state.add_event(review.id, "system", summary)
             self._state.add_published(review.id, published)
@@ -1954,7 +1978,7 @@ class GitLabReviewChannel(BaseChannel):
             return
         await self._withdraw_draft(
             ref,
-            f"{ref}: MR {info.state_label}, черновик снят — публиковать в него нечего.",
+            f"{self._label(ref)}: MR {info.state_label}, черновик снят — публиковать в него нечего.",
             f"draft withdrawn: MR {info.state}",
         )
 

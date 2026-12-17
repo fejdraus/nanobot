@@ -1873,6 +1873,7 @@ MR numbers repeat between projects, so an MR is always named with its project: `
 | Project setting | Default | Description |
 |---------|---------|-------------|
 | `name` | — | **Required.** Short name people type and records are kept under: latin letters, digits, `-`, `_`. Do not rename a project that already has reviews. |
+| `displayName` | `name` | What messages call the project: `Astana Motors !6308`. Commands accept both names. |
 | `path` | — | **Required.** `path_with_namespace` in GitLab, subgroups included. |
 | `repoDir` | — | **Required.** The clone its reviews run in. Give every project its own and allow it in the provider's `allowedTools`. |
 | `skill` | `review-gitlab-mrs` | The review skill to run. |

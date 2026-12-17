@@ -252,9 +252,9 @@ def extract_media(text: str) -> tuple[str, list[str]]:
     return re.sub(r"\n{3,}", "\n\n", _MEDIA_RE.sub("", text)).strip(), list(dict.fromkeys(paths))
 
 
-def render_chat(ref: MrRef | None, text: str) -> list[str]:
+def render_chat(name: str | None, text: str) -> list[str]:
     """A conversation answer, marked with its MR so parallel talks stay apart."""
-    prefix = f"{ref} · " if ref is not None else ""
+    prefix = f"{name} · " if name is not None else ""
     return _chunk(prefix + (text or "(пустой ответ)"))
 
 
@@ -266,15 +266,19 @@ def render_draft(
     web_url: str = "",
     version: int = 1,
     task: str = "",
+    name: str = "",
 ) -> list[str]:
-    """Render a draft as Telegram messages, each within the message size limit."""
-    name = f"{ref}/{version}"
-    header = f"{ref} {title}".strip()
+    """Render a draft as Telegram messages, each within the message size limit.
+
+    ``name`` is how people read the MR; the command to type keeps the short *ref*.
+    """
+    name = name or str(ref)
+    header = f"{name} {title}".strip()
     if web_url:
         header += f"\n{web_url}"
     if task:
         header += f"\n{task}"
-    header += f"\nЧерновик {name}"
+    header += f"\nЧерновик {name}/{version}"
     parts = [header, draft.summary or "(без пояснений)"]
     for number, action in enumerate(draft.actions, start=1):
         text = f"{number}. [{action.label()}]"
@@ -286,15 +290,15 @@ def render_draft(
     if draft.actions:
         parts.append(
             "Ответьте на это сообщение: «публикуй» (всё), «публикуй 1,3» (выборочно) или «отмена». "
-            f"Или командой: «публикуй {name}»."
+            f"Или командой: «публикуй {ref}/{version}»."
         )
     else:
         parts.append("Публиковать нечего.")
     return _chunk("\n\n".join(parts))
 
 
-def render_notice(ref: MrRef, title: str, text: str, *, task: str = "") -> list[str]:
-    header = f"{ref} {title}".strip() + (f"\n{task}" if task else "")
+def render_notice(name: str, title: str, text: str, *, task: str = "") -> list[str]:
+    header = f"{name} {title}".strip() + (f"\n{task}" if task else "")
     return _chunk(header + "\n\n" + text)
 
 

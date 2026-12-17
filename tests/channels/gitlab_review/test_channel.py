@@ -1948,3 +1948,28 @@ async def test_runs_of_equal_numbers_have_separate_budgets(tmp_path: Path) -> No
     assert ReviewCandidate("note", MOTORS, discussion_id="d").debounce_key != ReviewCandidate(
         "note", BANK, discussion_id="d"
     ).debounce_key
+
+
+@pytest.mark.asyncio
+async def test_messages_use_the_display_name_and_commands_accept_both(tmp_path: Path) -> None:
+    async with Harness(tmp_path, projects=[_motors(display_name="Astana Motors")]) as h:
+        await h.review(42, [{"type": "note", "body": "замечание"}])
+        assert h.telegram.text().startswith("Astana Motors !42 feat: thing")
+        assert "Черновик Astana Motors !42/1" in h.telegram.text()
+        assert "«публикуй motors!42/1»" in h.telegram.text()
+        await h.channel.handle_telegram(_from(CHAT, "отмена motors!42/9"))
+        await h.channel.handle_telegram(_from(CHAT, "публикуй astana motors !42/1"))
+        assert [kind for kind, _ in h.gitlab.writes] == ["note"]
+        assert "Astana Motors !42:\n1. общий комментарий: опубликовано" in h.telegram.text()
+
+        await h.channel.handle_telegram(_from(CHAT, "/review Astana Motors!42"))
+        assert "Astana Motors !42: запускаю ревью" in h.telegram.text()
+
+
+@pytest.mark.asyncio
+async def test_display_name_alone_tells_the_project_of_a_question(tmp_path: Path) -> None:
+    h, _ = _two(tmp_path, display_name="Мой банк")
+    async with h:
+        await h.channel.handle_telegram(_from(CHAT, "что ждёт решения в мой банк?"))
+        await _until(lambda: len(h.inbound) == 1)
+        assert h.inbound[0].metadata["claude_cli"]["cwd"] == str(Path("/srv/bank"))
