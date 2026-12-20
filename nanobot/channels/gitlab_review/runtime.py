@@ -696,7 +696,8 @@ class GitLabReviewChannel(BaseChannel):
         """What each developer wrote in the reviewer's threads of recently reviewed MRs."""
         found: dict[str, list[tuple[str, MrRef, str]]] = {}
         for ref in self._state.reviewed_since(since, DREAM_MR_LIMIT):
-            if ref.project not in self._gitlab:
+            known = self.config.find_project(ref.project)
+            if known is None or not known.profiles:
                 continue
             try:
                 discussions = await self._gitlab[ref.project].list_discussions(ref.iid)
@@ -741,9 +742,9 @@ class GitLabReviewChannel(BaseChannel):
             f"{username}: +{len(added)} −{len(removed)}\n" + "\n".join([*added, *removed])
         )
 
-    def _profiled(self, usernames: list[str]) -> list[str]:
+    def _profiled(self, project: str, usernames: list[str]) -> list[str]:
         """The people of this work who may have a profile, without repeats."""
-        if self._people is None:
+        if self._people is None or not self.config.project(project).profiles:
             return []
         return list(dict.fromkeys(name for name in usernames if self.config.may_profile(name)))
 
@@ -1040,7 +1041,7 @@ class GitLabReviewChannel(BaseChannel):
                 return
 
         own = self.config.is_reviewer(info.author)
-        authors = self._profiled([info.author] if info.author else [])
+        authors = self._profiled(project.name, [info.author] if info.author else [])
         threads: list[str] = []
         signals: list[Signal] = []
         if candidate.kind == "merge_request":
@@ -1094,7 +1095,7 @@ class GitLabReviewChannel(BaseChannel):
                     answers.append((discussion_id, decision.note_author, decision.note_body))
             if not answers:
                 return
-            authors = self._profiled([*(author or "" for _, author, _ in answers), info.author or ""])
+            authors = self._profiled(project.name, [*(author or "" for _, author, _ in answers), info.author or ""])
             answered = await self._all_threads_answered(info)
             if answered == []:
                 return
@@ -1789,7 +1790,7 @@ class GitLabReviewChannel(BaseChannel):
             )
         self._state.add_event(target.id, "human", request.text)
         people: list[str] = [target.author] if target.author else []
-        authors = self._profiled([*people, *mentioned_usernames(request.text)])
+        authors = self._profiled(project, [*people, *mentioned_usernames(request.text)])
         reports_dir = self._folder(self.config.reports_dir, project)
         if reports_dir:
             Path(reports_dir).expanduser().mkdir(parents=True, exist_ok=True)

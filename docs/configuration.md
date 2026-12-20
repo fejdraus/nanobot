@@ -1883,6 +1883,7 @@ MR numbers repeat between projects, so an MR is always named with its project: `
 | `autoApprove`, `autoPublish` | the channel's | Override the channel's value for this project. |
 | `creatio` | `false` | Check Creatio packages in code for a stale `ModifiedOnUtc`. Packages may lie in `Pkg/` or in the root of the repository. |
 | `schemaTitles` | `false` | Check the titles of Creatio schemas in code: Cyrillic in en-US, default names, kk-KZ copied from en-US. |
+| `profiles` | `true` | `false` keeps the project out of the developer profiles: nothing is noted about its people, and no profile goes into its prompts. |
 | `manualOnly` | `[]` | Numbers of MRs reviewed only on request (`проверь <project>!N`). |
 
 This separates what the channel shows and does. It does not separate files: every run works under

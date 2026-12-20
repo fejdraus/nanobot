@@ -2056,3 +2056,23 @@ async def test_typing_is_shown_while_a_person_waits_for_the_review(tmp_path: Pat
         await h.channel.handle_telegram(_from(CHAT, "проверь motors!42"))
         await _until(lambda: h.telegram.typing == [CHAT])
         await h.reply_as_agent("gitlab-review:motors!42", _answer("Сводка", []))
+
+
+@pytest.mark.asyncio
+async def test_a_project_can_stay_out_of_the_developer_profiles(tmp_path: Path) -> None:
+    people = tmp_path / "people"
+    people.mkdir()
+    (people / "author.md").write_text("# author\n\n## Communication\n- Пишет по-украински (!1)\n", encoding="utf-8")
+    block = {"people": [{"username": "author", "notes": ["отвечает скрином"]}]}
+    async with Harness(tmp_path, people_dir=str(people), projects=[_motors(profiles=False)]) as h:
+        task = asyncio.create_task(h.channel.process(ReviewCandidate(kind="merge_request", ref=MOTORS)))
+        await _until(lambda: len(h.inbound) == 1)
+        assert "gitlab-review-people" not in h.inbound[0].content
+        assert "Пишет по-украински" not in h.inbound[0].content
+        await h.reply_as_agent(
+            h.inbound[0].chat_id, _answer("Сводка", []) + f"\n\n```gitlab-review-people\n{json.dumps(block)}\n```"
+        )
+        await task
+        assert h.channel._state.evidence_users(datetime.now() - timedelta(days=1)) == []
+        h.gitlab.discussions["d1"] = [_note("a.tyra"), dict(_note("author"), created_at="2026-12-20T10:00:00Z")]
+        assert await h.channel._thread_messages(datetime.now() - timedelta(days=1)) == {}

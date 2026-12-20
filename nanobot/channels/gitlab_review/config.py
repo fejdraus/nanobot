@@ -41,6 +41,9 @@ class GitLabReviewProject(Base):
     ``creatio`` turns on the check of Creatio packages for a stale
     ModifiedOnUtc, ``schemaTitles`` the check of the titles of their schemas.
 
+    ``profiles`` set to false keeps the project out of the developer profiles:
+    nothing is noted about its people and no profile is put into its prompts.
+
     ``manualOnly`` lists MRs reviewed only when a person asks for it; replies
     in the threads of such a review are still checked.
     """
@@ -57,6 +60,7 @@ class GitLabReviewProject(Base):
     auto_publish: bool | None = None
     creatio: bool = False
     schema_titles: bool = False
+    profiles: bool = True
     manual_only: list[int] = Field(default_factory=list[int])
 
     @field_validator("name")
