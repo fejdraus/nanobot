@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from html import unescape
 from typing import Any
 
-_RESOURCE_RE = re.compile(r"^(?P<folder>Pkg/.+/)resource\.(?P<culture>[a-z]{2}-[A-Z]{2})\.xml$")
+_RESOURCE_RE = re.compile(r"^(?P<folder>(?:Pkg/)?[^/]+/Resources/.+/)resource\.(?P<culture>[a-z]{2}-[A-Z]{2})\.xml$")
 _ITEM_RE = re.compile(r'<Item\s+Name="(?P<name>[^"]*)"\s+Value="(?P<value>[^"]*)"')
 _CYRILLIC_RE = re.compile(r"[А-Яа-яЁёІіЇїЄєҐґ]")
 _LETTER_RE = re.compile(r"[^\W\d_]")

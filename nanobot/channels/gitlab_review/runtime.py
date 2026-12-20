@@ -557,7 +557,7 @@ class GitLabReviewChannel(BaseChannel):
         found: list[str] = []
         for mr in await self._gitlab[project.name].list_open_merge_requests(since):
             iid, sha = mr.get("iid"), str(mr.get("sha") or "")
-            if not isinstance(iid, int) or not sha or is_draft(mr):
+            if not isinstance(iid, int) or not sha or is_draft(mr) or iid in project.manual_only:
                 continue
             author = mr.get("author")
             username = cast("dict[str, Any]", author).get("username") if isinstance(author, dict) else None
@@ -1024,6 +1024,9 @@ class GitLabReviewChannel(BaseChannel):
             return
 
         if candidate.kind == "merge_request" and not candidate.requested:
+            if info.ref.iid in project.manual_only:
+                self.logger.info("MR {}: reviewed only on request", info.ref)
+                return
             if self._state.reviewed_head(info.ref, info.head_sha):
                 self.logger.info("MR {}: commit {} already reviewed", info.ref, info.head_sha[:10])
                 return
@@ -1050,7 +1053,7 @@ class GitLabReviewChannel(BaseChannel):
                 project=project.path,
                 own=own,
                 descriptors="" if changes is None or not project.creatio else descriptor_rules(stale_descriptors(changes)),
-                localization="" if changes is None or not project.creatio else localization_rules(
+                localization="" if changes is None or not project.schema_titles else localization_rules(
                     [fault.render() for fault in localization_faults(changes)]
                 ),
                 checks=check_rules(signals),

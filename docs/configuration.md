@@ -1846,7 +1846,8 @@ runs in code, not in the prompt.
           "path": "astana-group/astana-motors",
           "repoDir": "/home/me/review/motors",
           "lessonsDir": "/home/me/.claude/projects/-home-me-review-motors/memory",
-          "creatio": true
+          "creatio": true,
+          "schemaTitles": true
         },
         {
           "name": "bank",
@@ -1880,7 +1881,9 @@ MR numbers repeat between projects, so an MR is always named with its project: `
 | `lessonsDir` | `""` | The project's memory directory. Notes there tagged with `applies_to` / `keywords` that match the MR's changes are put into the prompt. Empty disables it. |
 | `telegramChatId`, `telegramUserIds` | the channel's | Who decides about this project, usually its team lead. Drafts and notices of the project go only there, and from there only this chat's projects can be seen, published or asked about. With a chat of its own the project does not inherit `telegramUserIds`. A person must press Start in the bot first. |
 | `autoApprove`, `autoPublish` | the channel's | Override the channel's value for this project. |
-| `creatio` | `false` | Check Creatio packages in code: stale `ModifiedOnUtc` and wrong schema titles. |
+| `creatio` | `false` | Check Creatio packages in code for a stale `ModifiedOnUtc`. Packages may lie in `Pkg/` or in the root of the repository. |
+| `schemaTitles` | `false` | Check the titles of Creatio schemas in code: Cyrillic in en-US, default names, kk-KZ copied from en-US. |
+| `manualOnly` | `[]` | Numbers of MRs reviewed only on request (`проверь <project>!N`). |
 
 This separates what the channel shows and does. It does not separate files: every run works under
 the same system user, so an agent allowed to run arbitrary code can read another project's clone.

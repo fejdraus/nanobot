@@ -47,3 +47,9 @@ def test_unchanged_title_is_not_judged() -> None:
     diff = '@@ -5 +5 @@\n \t\t\t<Item Name="Caption" Value="Мини карточка" />\n-\t\t\t<Item Name="A" Value="a" />\n+\t\t\t<Item Name="A" Value="b" />'
 
     assert _faults({"new_path": f"{PAGE}/resource.en-US.xml", "diff": diff}) == []
+
+
+def test_resources_in_the_root_of_the_repository_are_checked() -> None:
+    path = "TsiMegaCRM/Resources/Page.ClientUnit/resource.en-US.xml"
+    faults = localization_faults([{"new_path": path, "diff": '+<Item Name="Caption" Value="Страница" />'}])
+    assert [fault.path for fault in faults] == [path]

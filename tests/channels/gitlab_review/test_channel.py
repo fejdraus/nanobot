@@ -40,7 +40,7 @@ def _free_port() -> int:
 
 
 def _motors(**overrides: Any) -> dict[str, Any]:
-    return {"name": "motors", "path": PROJECT, "repo_dir": "/srv/motors", "creatio": True, **overrides}
+    return {"name": "motors", "path": PROJECT, "repo_dir": "/srv/motors", "creatio": True, "schema_titles": True, **overrides}
 
 
 def _config(port: int, **overrides: Any) -> GitLabReviewConfig:
@@ -2034,3 +2034,14 @@ async def test_a_requirement_always_dismissed_is_no_longer_asked(tmp_path: Path)
     async with h:
         await h.channel.process(ReviewCandidate(kind="merge_request", ref=MOTORS))
     assert jev.checked == [] and "no silent set" not in h.inbound[0].content
+
+
+@pytest.mark.asyncio
+async def test_a_manual_only_mr_waits_for_a_request(tmp_path: Path) -> None:
+    async with Harness(tmp_path, projects=[_motors(manual_only=[42])]) as h:
+        h.gitlab.open_mrs = [_open_mr(42, SHA)]
+        await h.channel.catch_up(asked=True)
+        await h.channel.process(ReviewCandidate(kind="merge_request", ref=MOTORS))
+        assert h.inbound == []
+        await h.channel.handle_telegram(_from(CHAT, "проверь motors!42"))
+        await _until(lambda: len(h.inbound) == 1)

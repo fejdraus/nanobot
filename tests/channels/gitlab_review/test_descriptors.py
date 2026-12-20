@@ -41,3 +41,8 @@ def test_files_outside_package_elements_are_ignored() -> None:
     changes = [_change("Pkg/AMLead/Resources/LeadPage.ClientUnit/resource.ru-RU.xml"), _change("README.md")]
 
     assert stale_descriptors(changes) == []
+
+
+def test_packages_in_the_root_of_the_repository_are_checked() -> None:
+    changes = [{"new_path": "TsiMegaCRM/Schemas/Page/Page.js", "diff": "+x"}]
+    assert stale_descriptors(changes) == ["TsiMegaCRM/Schemas/Page/descriptor.json"]

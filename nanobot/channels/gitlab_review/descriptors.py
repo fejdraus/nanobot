@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-_ELEMENT_RE = re.compile(r"^Pkg/[^/]+/(?:Schemas|Data|SqlScripts|Assemblies)/[^/]+/")
+_ELEMENT_RE = re.compile(r"^(?:Pkg/)?[^/]+/(?:Schemas|Data|SqlScripts|Assemblies)/[^/]+/")
 _DESCRIPTOR = "descriptor.json"
 
 

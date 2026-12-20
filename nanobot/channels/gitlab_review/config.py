@@ -38,8 +38,11 @@ class GitLabReviewProject(Base):
     ``displayName`` is what messages call the project (``Astana Motors !6308``);
     commands accept it as well as ``name``.
 
-    ``creatio`` turns on the checks of Creatio packages (stale ModifiedOnUtc,
-    schema titles).
+    ``creatio`` turns on the check of Creatio packages for a stale
+    ModifiedOnUtc, ``schemaTitles`` the check of the titles of their schemas.
+
+    ``manualOnly`` lists MRs reviewed only when a person asks for it; replies
+    in the threads of such a review are still checked.
     """
 
     name: str
@@ -53,6 +56,8 @@ class GitLabReviewProject(Base):
     auto_approve: bool | None = None
     auto_publish: bool | None = None
     creatio: bool = False
+    schema_titles: bool = False
+    manual_only: list[int] = Field(default_factory=list[int])
 
     @field_validator("name")
     @classmethod
