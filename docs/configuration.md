@@ -1886,8 +1886,13 @@ MR numbers repeat between projects, so an MR is always named with its project: `
 | `profiles` | `true` | `false` keeps the project out of the developer profiles: nothing is noted about its people, and no profile goes into its prompts. |
 | `manualOnly` | `[]` | Numbers of MRs reviewed only on request (`проверь <project>!N`). |
 
-This separates what the channel shows and does. It does not separate files: every run works under
-the same system user, so an agent allowed to run arbitrary code can read another project's clone.
+This separates what the channel shows and does. To separate files as well, set the provider's
+`cliPath` to `scripts/claude_sandbox.py` (Linux, needs `bubblewrap` and `socat`). Every run then
+sees only its project: the clone and the archive read-only, its Claude sessions, attachments and
+reports writable. The MCP servers of `~/.claude.json` run outside, so their tokens cannot be read,
+and get `GITLAB_ONLY_PROJECT`, which the GitLab server must honour. The clone is fetched before
+each run, since there are no git credentials inside. The network is shared with the host, and
+trackers are not limited to a project.
 
 | Channel setting | Default | Description |
 |---------|---------|-------------|
@@ -1924,7 +1929,7 @@ What starts a run (checked against live GitLab state, after the debounce):
 - A reviewer mention in someone else's thread, or an MR author's reply right
   after a third person, is only reported to Telegram — no run.
 
-Runs are processed one at a time, so two reviews never share a repository clone.
+Projects are served side by side; the runs of one project go one at a time, so two reviews never share a repository clone.
 
 The agent runs the project's `skill` in **draft mode** and ends with a
 `gitlab-review-actions` block (inline comment, thread reply, general note,

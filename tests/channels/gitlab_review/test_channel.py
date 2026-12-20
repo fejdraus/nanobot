@@ -2076,3 +2076,21 @@ async def test_a_project_can_stay_out_of_the_developer_profiles(tmp_path: Path) 
         assert h.channel._state.evidence_users(datetime.now() - timedelta(days=1)) == []
         h.gitlab.discussions["d1"] = [_note("a.tyra"), dict(_note("author"), created_at="2026-12-20T10:00:00Z")]
         assert await h.channel._thread_messages(datetime.now() - timedelta(days=1)) == {}
+
+
+@pytest.mark.asyncio
+async def test_projects_are_reviewed_side_by_side_and_one_project_in_turn(tmp_path: Path) -> None:
+    h, _ = _two(tmp_path)
+    async with h:
+        for text in ("проверь motors!42", "проверь motors!43", "проверь bank!42"):
+            await h.channel.handle_telegram(_from(CHAT, text))
+            await asyncio.sleep(0.05)
+        await _until(lambda: len(h.inbound) == 2)
+        assert {m.chat_id for m in h.inbound} == {"gitlab-review:motors!42", "gitlab-review:bank!42"}
+        assert "motors!43: запускаю ревью после текущей работы." in h.telegram.text()
+        assert "bank!42: запускаю ревью." in h.telegram.text()
+        await h.channel.handle_telegram(_from(CHAT, "/state"))
+        assert "В очереди: 1" in h.telegram.text()
+        await h.reply_as_agent("gitlab-review:motors!42", _answer("Сводка", []))
+        await _until(lambda: len(h.inbound) == 3)
+        assert h.inbound[2].chat_id == "gitlab-review:motors!43"

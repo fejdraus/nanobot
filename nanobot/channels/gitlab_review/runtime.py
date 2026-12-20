@@ -5,9 +5,9 @@ Flow:
 1. A GitLab webhook arrives; :mod:`events` drops anything that can never
    concern the reviewer.
 2. Activity is debounced per MR and queued; thread replies that arrive while
-   the MR is quiet for ``threadDebounceSeconds`` are checked in one run. A
-   single worker runs one review at a time, so two reviews never share a
-   repository clone.
+   the MR is quiet for ``threadDebounceSeconds`` are checked in one run.
+   Projects are served side by side, the work of one project one item at a
+   time, so two reviews never share a repository clone.
 3. Before a run, live GitLab state is checked in code: the MR is open, not a
    draft, not authored by the reviewer unless ``reviewOwnMergeRequests`` is on;
    a note passes :mod:`triage`; the MR is within its hourly run budget, else
@@ -53,6 +53,9 @@ import json
 import re
 import threading
 import uuid
+from collections import Counter
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -321,6 +324,9 @@ class GitLabReviewChannel(BaseChannel):
         self._answered_threads: dict[MrRef, list[str]] = {}
         self._tasks: list[asyncio.Task[None]] = []
         self._pending: dict[str, _PendingRun] = {}
+        self._turns = {project.name: asyncio.Lock() for project in self.config.projects}
+        self._waiting: Counter[str] = Counter()
+        self._items: set[asyncio.Task[None]] = set()
         self._dream_report: list[str] = []
         self._vpn_reported: set[str] = set()
         self._vpn_down_since: float | None = None
@@ -410,7 +416,7 @@ class GitLabReviewChannel(BaseChannel):
             timer.cancel()
         self._timers.clear()
         self._deferred.clear()
-        tasks, self._tasks = self._tasks, []
+        tasks, self._tasks, self._items = [*self._tasks, *self._items], [], set()
         for task in tasks:
             task.cancel()
         if tasks:
@@ -983,35 +989,60 @@ class GitLabReviewChannel(BaseChannel):
         ))
 
     async def _worker(self) -> None:
+        """Start every item at once; the items of one project wait for each other in their turn."""
         assert self._queue is not None
         while True:
-            item = await self._queue.get()
-            try:
-                if isinstance(item, _CatchUpRequest):
-                    await self.catch_up(projects=item.projects, asked=item.asked)
-                elif isinstance(item, _DreamRequest):
+            task = asyncio.create_task(self._handle(await self._queue.get()))
+            self._items.add(task)
+            task.add_done_callback(self._items.discard)
+
+    def _busy(self, project: str) -> bool:
+        return self._turns[project].locked() or self._waiting[project] > 0
+
+    @asynccontextmanager
+    async def _turn(self, project: str) -> AsyncGenerator[None]:
+        """Work on *project* once everything queued for it before is done."""
+        self._waiting[project] += 1
+        try:
+            await self._turns[project].acquire()
+        finally:
+            self._waiting[project] -= 1
+        try:
+            yield
+        finally:
+            self._turns[project].release()
+
+    async def _handle(self, item: ReviewCandidate | _ChatRequest | _DreamRequest | _CatchUpRequest) -> None:
+        assert self._queue is not None
+        try:
+            if isinstance(item, _CatchUpRequest):
+                await self.catch_up(projects=item.projects, asked=item.asked)
+            elif isinstance(item, _DreamRequest):
+                async with self._turn(self.config.projects[0].name):
                     await self.dream()
-                elif isinstance(item, _ChatRequest):
-                    await self.converse(item)
-                else:
+            elif isinstance(item, _ChatRequest):
+                await self.converse(item)
+            else:
+                async with self._turn(item.ref.project):
                     await self.process(item)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                if isinstance(item, _CatchUpRequest):
-                    self.logger.exception("catch-up failed")
-                elif isinstance(item, _DreamRequest):
-                    self.logger.exception("profile consolidation failed")
-                elif isinstance(item, _ChatRequest):
-                    self.logger.exception("conversation turn failed")
-                    await self._tell_safe(item.chat_id, [f"Ответ не получен: {exc}"])
-                else:
-                    self.logger.exception("review of MR {} failed", item.ref)
-                    await self._tell_safe(
-                        self._chat(item.ref.project), render_notice(self._label(item.ref), "", f"Ревью не выполнено: {exc}")
-                    )
-            finally:
-                self._queue.task_done()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if isinstance(item, _CatchUpRequest):
+                self.logger.exception("catch-up failed")
+            elif isinstance(item, _DreamRequest):
+                self.logger.exception("profile consolidation failed")
+            elif isinstance(item, _ChatRequest):
+                self.logger.exception("conversation turn failed")
+                await self._tell_safe(item.chat_id, [f"Ответ не получен: {exc}"])
+            else:
+                self.logger.exception("review of MR {} failed", item.ref)
+                await self._tell_safe(
+                    self._chat(item.ref.project),
+                    render_notice(self._label(item.ref), "", f"Ревью не выполнено: {exc}"),
+                )
+        finally:
+            self._queue.task_done()
 
     async def process(self, candidate: ReviewCandidate) -> None:
         """Apply the code guards and, if they pass, run one review."""
@@ -1539,8 +1570,6 @@ class GitLabReviewChannel(BaseChannel):
             return
         assert self._queue is not None
         if _CATCH_UP_RE.match(text):
-            if self._pending:
-                await self._tell(chat, ["Проверю новые MR после текущей работы."])
             self._queue.put_nowait(_CatchUpRequest(projects, asked=True))
             return
         requested = _REVIEW_REQUEST_RE.match(text)
@@ -1560,8 +1589,6 @@ class GitLabReviewChannel(BaseChannel):
             if ref is not None:
                 await self.apply_command(replace(command, ref=ref), text)
             return
-        if self._pending or not self._queue.empty():
-            await self._tell(chat, ["Принял. Отвечу, как закончу текущую работу."])
         self._queue.put_nowait(_ChatRequest(text, chat, projects, message.reply_to))
 
     async def _allowed_ref(
@@ -1590,8 +1617,8 @@ class GitLabReviewChannel(BaseChannel):
         ref = await self._allowed_ref(named, chat, projects, "проверь")
         if ref is None:
             return
+        busy = " после текущей работы" if self._busy(ref.project) else ""
         self._queue.put_nowait(ReviewCandidate(kind="merge_request", ref=ref, requested=True))
-        busy = " после текущей работы" if self._pending else ""
         await self._tell(chat, [f"{self._label(ref)}: запускаю ревью{busy}."])
 
     async def _run_bot_command(
@@ -1611,9 +1638,8 @@ class GitLabReviewChannel(BaseChannel):
         elif not projects:
             await self._tell(chat, [_NO_PROJECTS])
         elif name == "queue":
-            busy = " после текущей работы" if self._pending else ""
             self._queue.put_nowait(_CatchUpRequest(projects, asked=True))
-            await self._tell(chat, [f"Ищу MR без ревью{busy}."])
+            await self._tell(chat, ["Ищу MR без ревью."])
         elif name == "review":
             requested = _REVIEW_ARGUMENT_RE.fullmatch(argument)
             if requested is None:
@@ -1629,14 +1655,13 @@ class GitLabReviewChannel(BaseChannel):
             ])
 
     async def _state_report(self, projects: tuple[str, ...], *, owner: bool) -> str:
-        assert self._queue is not None
         running = sorted({
             run.ref for run in self._pending.values() if run.ref is not None and run.ref.project in projects
         })
         deferred = sorted({ref for ref, _ in self._deferred if ref.project in projects})
         lines = [
             "Сейчас проверяю: " + (", ".join(map(self._label, running)) if running else "ничего"),
-            f"В очереди: {self._queue.qsize()}",
+            f"В очереди: {sum(self._waiting[name] for name in projects)}",
             f"Ждут решения: {len(self._state.pending_drafts(list(projects)))} черновиков",
         ]
         if deferred:
@@ -1723,7 +1748,23 @@ class GitLabReviewChannel(BaseChannel):
         A conversation belongs to one project: it runs in that project's clone
         and sees only its drafts and archive.
         """
-        assert self._loop is not None
+        found = self._conversation_target(request)
+        if found is None:
+            await self._tell(request.chat_id, [
+                "Не понял, о каком проекте речь. Ответьте на сообщение ревью или назовите проект: "
+                + ", ".join(request.projects) + "."
+            ])
+            return
+        project = found[0]
+        if self._busy(project):
+            await self._tell(request.chat_id, ["Принял. Отвечу, как закончу текущую работу."])
+        async with self._turn(project):
+            await self._answer(replace(request, projects=(project,)))
+
+    def _conversation_target(
+        self, request: _ChatRequest
+    ) -> tuple[str, ReviewRecord | None, MrRef | None] | None:
+        """The project a message is about, with its review or the MR of its draft if there is one."""
         named = [
             name for name in request.projects
             if any(
@@ -1755,11 +1796,15 @@ class GitLabReviewChannel(BaseChannel):
         elif len(scope) == 1:
             project = scope[0]
         else:
-            await self._tell(request.chat_id, [
-                "Не понял, о каком проекте речь. Ответьте на сообщение ревью или назовите проект: "
-                + ", ".join(request.projects) + "."
-            ])
-            return
+            return None
+        return project, target, ref
+
+    async def _answer(self, request: _ChatRequest) -> None:
+        """One turn of a conversation, *request* being narrowed to its project."""
+        assert self._loop is not None
+        found = self._conversation_target(request)
+        assert found is not None
+        project, target, ref = found
         drafts = self._state.pending_drafts([project])
         archive = [
             review
