@@ -204,6 +204,7 @@ class _PendingRun:
     session: str = ""
     retried: bool = False
     signals: tuple[Signal, ...] = ()
+    awaited: bool = False
 
 
 @dataclass(frozen=True)
@@ -1151,6 +1152,7 @@ class GitLabReviewChannel(BaseChannel):
             kind="review" if candidate.kind == "merge_request" else "thread",
             authors=authors,
             signals=signals,
+            awaited=candidate.requested,
         )
 
     def _by_reviewer(self, note: dict[str, Any], info: _MergeRequestInfo) -> bool:
@@ -1367,6 +1369,7 @@ class GitLabReviewChannel(BaseChannel):
         kind: str = "review",
         authors: list[str] | None = None,
         signals: list[Signal] | None = None,
+        awaited: bool = False,
     ) -> None:
         """Run one review in a Claude session of its own."""
         assert self._loop is not None
@@ -1393,6 +1396,7 @@ class GitLabReviewChannel(BaseChannel):
             ref=info.ref,
             authors=tuple(authors or ()),
             signals=tuple(signals or ()),
+            awaited=awaited,
         )
         finished = await self._ask_agent(
             self.config.review_chat_id(info.ref), prompt, pending, session=record.session_id
@@ -1415,7 +1419,7 @@ class GitLabReviewChannel(BaseChannel):
         metadata = self._session_metadata(pending, resume=resume)
         if pending.ref is not None:
             metadata["gitlab"] = {"iid": pending.ref.iid, "project": self.config.project(pending.project).path}
-        typing = asyncio.create_task(self._keep_typing(self._chat(pending.project))) if pending.kind == "chat" else None
+        typing = asyncio.create_task(self._keep_typing(self._chat(pending.project))) if pending.awaited else None
         try:
             await self.bus.publish_inbound(
                 InboundMessage(
@@ -1810,6 +1814,7 @@ class GitLabReviewChannel(BaseChannel):
             target.title,
             target.web_url,
             kind="chat",
+            awaited=True,
             review_id=target.id,
             project=project,
             ref=target.ref,

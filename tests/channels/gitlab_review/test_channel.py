@@ -157,6 +157,7 @@ class FakeTelegram:
         self.sent: list[tuple[str, str]] = []
         self.commands: list[tuple[str, str]] = []
         self.documents: list[tuple[str, str]] = []
+        self.typing: list[str] = []
         self.reject_documents = False
 
     async def send_document(self, chat_id: str, path: Path) -> int:
@@ -173,7 +174,7 @@ class FakeTelegram:
         return 1000 + len(self.sent)
 
     async def send_typing(self, chat_id: str) -> None:
-        return None
+        self.typing.append(chat_id)
 
     async def get_updates(self, offset: int | None, timeout_s: int = 30) -> list[TelegramMessage]:
         await asyncio.sleep(3600)
@@ -2045,3 +2046,13 @@ async def test_a_manual_only_mr_waits_for_a_request(tmp_path: Path) -> None:
         assert h.inbound == []
         await h.channel.handle_telegram(_from(CHAT, "проверь motors!42"))
         await _until(lambda: len(h.inbound) == 1)
+
+
+@pytest.mark.asyncio
+async def test_typing_is_shown_while_a_person_waits_for_the_review(tmp_path: Path) -> None:
+    async with Harness(tmp_path) as h:
+        await h.review(42, [])
+        assert h.telegram.typing == []
+        await h.channel.handle_telegram(_from(CHAT, "проверь motors!42"))
+        await _until(lambda: h.telegram.typing == [CHAT])
+        await h.reply_as_agent("gitlab-review:motors!42", _answer("Сводка", []))
