@@ -1956,6 +1956,29 @@ a diff excerpt). Tagged lessons it scores below `jevKeepMin` (default 0.3) are
 dropped, notes without matching tags that it scores at least `jevAddMin`
 (default 0.75) are added, and the result is ordered by score. If Jev cannot be
 reached, the tag-based choice is used as before.
+The change is shown in parts of 16000 characters: every note is asked about the
+first part, the notes matched by tags about all of them. A lesson Jev gives no
+answer about is kept.
+
+**Requirements.** A memory note with a `check` sentence is also a requirement the
+added lines are checked against before a review (needs `jevApiKey`):
+
+```yaml
+applies_to: ["Pkg/**/*.cs"]
+check: "no swallowed errors"
+check_broken: "An error is caught and nothing logs, shows, returns or rethrows it"
+check_kept: "The error is logged, shown, returned or rethrown"
+check_except: ["Pkg/Legacy/**"]
+check_min: 0.8
+```
+
+Write each field on one line. Jev returns only the probability that the sentence is
+broken, so a place at or above `check_min` (default 0.8) is a signal, not a finding. Up to
+six go into the review prompt, and the reviewer confirms or dismisses each with a
+`gitlab-review-checks` block; nothing is published or approved because of a signal
+alone. The verdicts are kept in `projects.sqlite3`, and a requirement with fewer than
+30% confirmed among its latest signals (at least 10) is no longer asked. Only added
+lines of `check` files are sent to TypeSafe, with the diff around them.
 
 **Attachments.** `attachmentsDir` names a folder the agent may read (add
 `Read(<dir>/**)` to the provider's `allowedTools`). The prompts then tell it to

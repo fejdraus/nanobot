@@ -36,6 +36,7 @@ from nanobot.channels.gitlab_review.refs import MrRef
 DELIVERY_RETENTION = timedelta(days=14)
 DRAFT_MESSAGE_RETENTION = timedelta(days=30)
 MAX_EVENT_CHARS = 20000
+CHECK_HISTORY = 20
 
 
 class StoredDraft(NamedTuple):
@@ -140,6 +141,16 @@ CREATE TABLE IF NOT EXISTS review_messages (
     message_id INTEGER NOT NULL,
     review_id INTEGER NOT NULL,
     PRIMARY KEY (chat_id, message_id)
+);
+CREATE TABLE IF NOT EXISTS check_verdicts (
+    project TEXT NOT NULL,
+    mr_iid INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    check_name TEXT NOT NULL,
+    place TEXT NOT NULL,
+    confidence REAL NOT NULL,
+    confirmed INTEGER NOT NULL,
+    why TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS person_evidence (
     username TEXT NOT NULL,
@@ -405,6 +416,29 @@ class GitLabReviewStateStore:
                 "INSERT INTO person_evidence (username, at, project, mr_iid, text) VALUES (?, ?, ?, ?, ?)",
                 (username, datetime.now().isoformat(timespec="seconds"), project, iid, text),
             )
+
+    def add_check_verdict(
+        self, ref: MrRef, check: str, place: str, confidence: float, *, confirmed: bool, why: str
+    ) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO check_verdicts (project, mr_iid, at, check_name, place, confidence, confirmed, why) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    *ref, datetime.now().isoformat(timespec="seconds"), check, place, confidence,
+                    int(confirmed), why,
+                ),
+            )
+
+    def check_record(self, project: str, check: str) -> tuple[int, int]:
+        """``(confirmed, judged)`` over the latest signals of this check in the project."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT confirmed FROM check_verdicts WHERE project = ? AND check_name = ? "
+                "ORDER BY rowid DESC LIMIT ?",
+                (project, check, CHECK_HISTORY),
+            ).fetchall()
+        return sum(int(row[0]) for row in rows), len(rows)
 
     def reviewed_head(self, ref: MrRef, head_sha: str) -> bool:
         """Whether the reviewer finished looking at this MR at this commit.

@@ -1556,10 +1556,17 @@ class FakeJev:
     def __init__(self, scores: dict[str, float] | None) -> None:
         self.scores = scores
         self.asked: list[str] = []
+        self.checked: list[str] = []
 
-    async def score(self, state: str, notes: list[tuple[str, str]]) -> dict[str, float] | None:
-        self.asked.append(state)
+    async def score(
+        self, parts: list[str], matched: list[tuple[str, str]], others: list[tuple[str, str]]
+    ) -> dict[str, float] | None:
+        self.asked.extend(parts)
         return self.scores
+
+    async def ask(self, state: Any, questions: dict[str, Any]) -> dict[str, float | None]:
+        self.checked.append(state["path"])
+        return {key: 0.1 for key in questions}
 
     async def aclose(self) -> None:
         return None
@@ -1973,3 +1980,57 @@ async def test_display_name_alone_tells_the_project_of_a_question(tmp_path: Path
         await h.channel.handle_telegram(_from(CHAT, "что ждёт решения в мой банк?"))
         await _until(lambda: len(h.inbound) == 1)
         assert h.inbound[0].metadata["claude_cli"]["cwd"] == str(Path("/srv/bank"))
+
+
+@pytest.mark.asyncio
+async def test_jev_sees_the_whole_change_and_an_unanswered_lesson_stays(tmp_path: Path) -> None:
+    h, jev = _harness_with_jev(tmp_path, {})
+    jev.scores = {"lead.md": None}  # type: ignore[dict-item]
+    h.gitlab.changes[0]["diff"] = "@@ -0,0 +1,2 @@\n+" + "a" * 20000 + "\n+the very end"
+    async with h:
+        await h.channel.process(ReviewCandidate(kind="merge_request", ref=MrRef("motors", 42)))
+    assert len(jev.asked) == 2 and jev.asked[-1].endswith("the very end")
+    assert "lead.md" in h.inbound[0].content
+
+
+CHECK_NOTE = """---
+name: no_silent
+description: "silent set"
+applies_to: ["Pkg/**/*.js"]
+check: "no silent set"
+---
+
+Why.
+"""
+
+
+@pytest.mark.asyncio
+async def test_signals_reach_the_reviewer_and_the_verdicts_are_kept(tmp_path: Path) -> None:
+    h, jev = _harness_with_jev(tmp_path, None)
+    (tmp_path / "memory" / "no_silent.md").write_text(CHECK_NOTE, encoding="utf-8")
+    place = "Pkg/AMLead/Schemas/LeadPage/LeadPage.js:1"
+    async with h:
+        task = asyncio.create_task(h.channel.process(ReviewCandidate(kind="merge_request", ref=MOTORS)))
+        await _until(lambda: len(h.inbound) == 1)
+        assert f'1. "no silent set" — {place} (90%; note no_silent.md)' in h.inbound[0].content
+        verdicts = {"checks": [{"id": 1, "confirmed": False, "why": "так и задумано"}, {"id": 7, "confirmed": True}]}
+        await h.reply_as_agent(
+            h.inbound[0].chat_id, _answer("Сводка", []) + f"\n\n```gitlab-review-checks\n{json.dumps(verdicts)}\n```"
+        )
+        await task
+        assert "gitlab-review-checks" not in h.telegram.text() and "Сводка" in h.telegram.text()
+        assert h.channel._state.check_record("motors", "no_silent.md") == (0, 1)
+        review = h.channel._state.latest_review(MOTORS)
+        assert review is not None
+        assert any(f"dismissed: no silent set — {place}: так и задумано" in e.text for e in h.channel._state.events(review.id))
+
+
+@pytest.mark.asyncio
+async def test_a_requirement_always_dismissed_is_no_longer_asked(tmp_path: Path) -> None:
+    h, jev = _harness_with_jev(tmp_path, None)
+    (tmp_path / "memory" / "no_silent.md").write_text(CHECK_NOTE, encoding="utf-8")
+    for _ in range(10):
+        h.channel._state.add_check_verdict(MOTORS, "no_silent.md", "a:1", 0.9, confirmed=False, why="")
+    async with h:
+        await h.channel.process(ReviewCandidate(kind="merge_request", ref=MOTORS))
+    assert jev.checked == [] and "no silent set" not in h.inbound[0].content

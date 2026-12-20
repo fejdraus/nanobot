@@ -246,6 +246,19 @@ def written_in_english(text: str) -> bool:
     return latin >= 80 and latin > 2 * cyrillic
 
 
+def split_json_block(answer: str, fence: str) -> tuple[dict[str, Any] | None, str]:
+    """The object in the last block fenced as *fence*, and the answer without such blocks."""
+    regex = re.compile(r"```" + re.escape(fence) + r"[ \t]*\r?\n(?P<body>.*?)\r?\n```", re.DOTALL)
+    matches = list(regex.finditer(answer))
+    if not matches:
+        return None, answer
+    try:
+        data: object = json.loads(matches[-1].group("body"))
+    except json.JSONDecodeError:
+        data = None
+    return _as_mapping(data), regex.sub("", answer).strip()
+
+
 def extract_media(text: str) -> tuple[str, list[str]]:
     """Split off the ``MEDIA:/path`` lines that name files to send to the chat."""
     paths = [match.group("path").strip("`\"' ") for match in _MEDIA_RE.finditer(text)]

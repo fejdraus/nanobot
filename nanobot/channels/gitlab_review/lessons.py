@@ -8,6 +8,11 @@ A lesson is a memory note whose front matter may carry two tags, as YAML lists
   directories, ``*`` does not), matched against the changed file paths;
 - ``keywords``: terms matched case-insensitively against the changed lines.
 
+A note with ``check`` is also a requirement the added lines are asked about
+(see :mod:`checks`): ``check_broken`` and ``check_kept`` say what counts as
+broken and kept, ``check_except`` lists globs it skips, ``check_min`` is the
+confidence from which it is worth a look.
+
 The selection is made here, in code, rather than left to the model: a lesson
 about the code under review must reach the prompt even when the model would not
 think of opening it.
@@ -26,8 +31,11 @@ from loguru import logger
 
 INDEX_FILES = frozenset({"MEMORY.md"})
 INDEX_PREFIX = "topic_"
-_FIELD_RE = re.compile(r"^(applies_to|keywords|description):\s*(\S.*)$", re.MULTILINE)
-_TAG_KEYS = frozenset({"applies_to", "keywords", "description"})
+_TAG_KEYS = frozenset({
+    "applies_to", "keywords", "description", "check", "check_broken", "check_kept", "check_except", "check_min",
+})
+_FIELD_RE = re.compile(rf"^({'|'.join(sorted(_TAG_KEYS))}):\s*(\S.*)$", re.MULTILINE)
+CHECK_MIN = 0.8
 
 
 @dataclass(frozen=True)
@@ -37,6 +45,11 @@ class Lesson:
     applies_to: tuple[str, ...]
     keywords: tuple[str, ...]
     body: str
+    check: str = ""
+    broken_when: str = ""
+    kept_when: str = ""
+    except_paths: tuple[str, ...] = ()
+    min_confidence: float = CHECK_MIN
 
 
 @dataclass(frozen=True)
@@ -72,14 +85,30 @@ def parse_lesson(name: str, text: str) -> Lesson | None:
         return None
     head, body = text[3:end], text[end + 4:].strip()
     fields = _front_matter(head)
-    description = fields.get("description")
     return Lesson(
         name=name,
-        description=description.strip() if isinstance(description, str) else "",
+        description=_text(fields.get("description")),
         applies_to=_string_list(fields.get("applies_to")),
         keywords=tuple(k for k in _string_list(fields.get("keywords")) if len(k) >= 4),
         body=body,
+        check=_text(fields.get("check")),
+        broken_when=_text(fields.get("check_broken")),
+        kept_when=_text(fields.get("check_kept")),
+        except_paths=_string_list(fields.get("check_except")),
+        min_confidence=_share(fields.get("check_min"), CHECK_MIN),
     )
+
+
+def _text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _share(value: object, default: float) -> float:
+    try:
+        share = float(str(value))
+    except ValueError:
+        return default
+    return share if 0 <= share <= 1 else default
 
 
 def _front_matter(head: str) -> dict[str, object]:

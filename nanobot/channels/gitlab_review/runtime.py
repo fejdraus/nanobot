@@ -62,6 +62,7 @@ from typing import Any, cast
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.base import BaseChannel
+from nanobot.channels.gitlab_review.checks import Signal, extract_verdicts, find_signals
 from nanobot.channels.gitlab_review.config import GitLabReviewConfig, GitLabReviewProject
 from nanobot.channels.gitlab_review.descriptors import stale_descriptors
 from nanobot.channels.gitlab_review.events import ReviewCandidate, is_draft, parse_event
@@ -86,6 +87,7 @@ from nanobot.channels.gitlab_review.people import (
 from nanobot.channels.gitlab_review.prompts import (
     RUSSIAN_RETRY,
     chat_prompt,
+    check_rules,
     descriptor_rules,
     dream_prompt,
     localization_rules,
@@ -159,6 +161,10 @@ BOT_COMMANDS: tuple[tuple[str, str], ...] = (
 STATE_FILE = "projects.sqlite3"
 SINGLE_PROJECT_STATE_FILE = "state.sqlite3"
 _NO_PROJECTS = "За этим чатом не закреплён ни один проект."
+EXCERPT_CHARS = 16000
+MAX_SIGNALS = 6
+CHECK_TRIAL = 10
+CHECK_WORTH = 0.3
 CONTINUE_WINDOW = timedelta(hours=12)
 _TIED_TO_CODE = frozenset({"discussion", "approve"})
 _REMARKS = frozenset({"discussion", "note"})
@@ -197,6 +203,7 @@ class _PendingRun:
     authors: tuple[str, ...] = ()
     session: str = ""
     retried: bool = False
+    signals: tuple[Signal, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -469,11 +476,32 @@ class GitLabReviewChannel(BaseChannel):
                 await self._deliver_chat(content, pending)
             else:
                 assert pending.ref is not None
+                content = self._file_verdicts(pending.ref, content, pending)
                 await self._deliver_draft(pending.ref, content, pending)
             await self._file_people(notes, pending)
         finally:
             if not pending.future.done():
                 pending.future.set_result(None)
+
+    def _file_verdicts(self, ref: MrRef, answer: str, pending: _PendingRun) -> str:
+        """Keep what the reviewer said about each signal; return the answer without that block."""
+        verdicts, text = extract_verdicts(answer, pending.signals)
+        for verdict in verdicts:
+            self._state.add_check_verdict(
+                ref, verdict.signal.check.name, verdict.signal.place, verdict.signal.confidence,
+                confirmed=verdict.confirmed, why=verdict.why,
+            )
+        if pending.signals and pending.review_id is not None:
+            lines = [
+                f"- {'confirmed' if verdict.confirmed else 'dismissed'}: {verdict.signal.check.check} — "
+                f"{verdict.signal.place}: {verdict.why}"
+                for verdict in verdicts
+            ]
+            unanswered = len(pending.signals) - len(verdicts)
+            if unanswered:
+                lines.append(f"- without an answer: {unanswered}")
+            self._state.add_event(pending.review_id, "system", "Signals of the requirements:\n" + "\n".join(lines))
+        return text
 
     async def _file_people(self, notes: list[PersonNote], pending: _PendingRun) -> None:
         """File what the agent noted about the developers of this work, after the guards."""
@@ -1010,10 +1038,12 @@ class GitLabReviewChannel(BaseChannel):
         own = self.config.is_reviewer(info.author)
         authors = self._profiled([info.author] if info.author else [])
         threads: list[str] = []
+        signals: list[Signal] = []
         if candidate.kind == "merge_request":
             if own and not self.config.review_own_merge_requests:
                 return
             changes = await self._changes(info.ref)
+            signals = await self._signals_for(info, changes)
             prompt = review_prompt(
                 info.ref.iid,
                 skill=project.skill,
@@ -1023,6 +1053,7 @@ class GitLabReviewChannel(BaseChannel):
                 localization="" if changes is None or not project.creatio else localization_rules(
                     [fault.render() for fault in localization_faults(changes)]
                 ),
+                checks=check_rules(signals),
                 lessons=await self._lessons_for(info, changes),
                 people=self._people_for(authors),
                 authors=authors,
@@ -1116,6 +1147,7 @@ class GitLabReviewChannel(BaseChannel):
             own=own,
             kind="review" if candidate.kind == "merge_request" else "thread",
             authors=authors,
+            signals=signals,
         )
 
     def _by_reviewer(self, note: dict[str, Any], info: _MergeRequestInfo) -> bool:
@@ -1215,6 +1247,37 @@ class GitLabReviewChannel(BaseChannel):
             self.logger.exception("MR {}: changed files unavailable, reviewing without the checks on them", ref)
             return None
 
+    async def _signals_for(
+        self, info: _MergeRequestInfo, changes: list[dict[str, Any]] | None
+    ) -> list[Signal]:
+        """Where the added lines may break a requirement of the project; never blocks a review.
+
+        A requirement whose signals the reviewer keeps dismissing is no longer asked.
+        """
+        project = info.ref.project
+        directory = self.config.project(project).lessons_dir.strip()
+        if self._relevance is None or not directory or not changes:
+            return []
+        try:
+            notes = await asyncio.to_thread(load_lessons, Path(directory).expanduser())
+            checks: list[Lesson] = []
+            for note in notes:
+                if not note.check:
+                    continue
+                confirmed, judged = self._state.check_record(project, note.name)
+                if judged >= CHECK_TRIAL and confirmed / judged < CHECK_WORTH:
+                    self.logger.info("{}: {} skipped, {} of {} signals confirmed", project, note.name, confirmed, judged)
+                    continue
+                checks.append(note)
+            signals, missing = await find_signals(self._relevance, checks, changes)
+        except Exception:
+            self.logger.exception("MR {}: requirements not checked, reviewing without them", info.ref)
+            return []
+        self.logger.info(
+            "MR {}: {} requirements, {} signals, {} answers missing", info.ref, len(checks), len(signals), missing
+        )
+        return signals[:MAX_SIGNALS]
+
     async def _lessons_for(self, info: _MergeRequestInfo, changes: list[dict[str, Any]] | None = None) -> str:
         """Lessons matching this MR's changes; never blocks a review on failure."""
         ref = info.ref
@@ -1260,22 +1323,33 @@ class GitLabReviewChannel(BaseChannel):
     ) -> list[MatchedLesson]:
         """Keep the tagged lessons Jev finds relevant and add untagged ones it rates highly."""
         assert self._relevance is not None
-        state = (
+        about = (
             f"Merge request {info.ref}: {info.title}\n\nDescription:\n{info.description[:1500]}\n\n"
             f"Changed files ({len(paths)}):\n" + "\n".join(paths[:60])
-            + f"\n\nChanged lines (excerpt):\n{diff_text[:4000]}"
         )
-        scores = await self._relevance.score(state, [(note.name, note.description) for note in notes])
+        excerpts = [
+            diff_text[start:start + EXCERPT_CHARS] for start in range(0, len(diff_text) or 1, EXCERPT_CHARS)
+        ]
+        states = [f"{about}\n\nChanged lines:\n{excerpt}" for excerpt in excerpts]
+        tagged = {item.lesson.name for item in matched}
+        scores = await self._relevance.score(
+            states,
+            [(note.name, note.description) for note in notes if note.name in tagged],
+            [(note.name, note.description) for note in notes if note.name not in tagged],
+        )
         if scores is None:
             return matched
-        tagged = {item.lesson.name for item in matched}
-        kept = [item for item in matched if scores.get(item.lesson.name, 0.0) >= self.config.jev_keep_min]
-        added = [
-            MatchedLesson(note, (f"Jev {scores[note.name]:.2f}",))
-            for note in notes
-            if note.name not in tagged and scores.get(note.name, 0.0) >= self.config.jev_add_min
+        rated = {name: value for name, value in scores.items() if value is not None}
+        kept = [
+            item for item in matched
+            if rated.get(item.lesson.name, self.config.jev_keep_min) >= self.config.jev_keep_min
         ]
-        chosen = sorted([*kept, *added], key=lambda item: -scores.get(item.lesson.name, 0.0))
+        added = [
+            MatchedLesson(note, (f"Jev {rated[note.name]:.2f}",))
+            for note in notes
+            if note.name not in tagged and rated.get(note.name, 0.0) >= self.config.jev_add_min
+        ]
+        chosen = sorted([*kept, *added], key=lambda item: -rated.get(item.lesson.name, self.config.jev_keep_min))
         self.logger.info(
             "MR {}: Jev kept {} of {} tagged lessons and added {}", info.ref, len(kept), len(matched), len(added)
         )
@@ -1289,6 +1363,7 @@ class GitLabReviewChannel(BaseChannel):
         own: bool = False,
         kind: str = "review",
         authors: list[str] | None = None,
+        signals: list[Signal] | None = None,
     ) -> None:
         """Run one review in a Claude session of its own."""
         assert self._loop is not None
@@ -1314,6 +1389,7 @@ class GitLabReviewChannel(BaseChannel):
             project=info.ref.project,
             ref=info.ref,
             authors=tuple(authors or ()),
+            signals=tuple(signals or ()),
         )
         finished = await self._ask_agent(
             self.config.review_chat_id(info.ref), prompt, pending, session=record.session_id

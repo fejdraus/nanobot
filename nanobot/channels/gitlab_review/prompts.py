@@ -11,6 +11,7 @@ an unknown slash command and answer it without running the model.
 """
 from __future__ import annotations
 
+from nanobot.channels.gitlab_review.checks import VERDICTS_FENCE, Signal
 from nanobot.channels.gitlab_review.people import (
     MAX_FACT_CHARS,
     PEOPLE_FENCE,
@@ -156,6 +157,25 @@ def localization_rules(faults: list[str]) -> str:
     )
 
 
+def check_rules(signals: list[Signal]) -> str:
+    """Places where a cheap model suspects a broken requirement, for the reviewer to judge."""
+    if not signals:
+        return ""
+    listed = "\n".join(
+        f'{number}. "{signal.check.check}" — {signal.place} ({signal.confidence:.0%}; note {signal.check.name})'
+        for number, signal in enumerate(signals, start=1)
+    )
+    return (
+        "A decision model compared the lines this MR adds with the project's requirements. It suspects "
+        f"these places:\n{listed}\nThese are signals, not findings: the model sees only the changed "
+        "lines and is often wrong. Read the code at each place and judge it yourself. Propose a remark "
+        "only for what you confirm, and join places with the same problem in one remark. Other places "
+        "are still yours to check. Then add one more block at the end that answers every number:\n\n"
+        f"```{VERDICTS_FENCE}\n"
+        '{"checks": [{"id": 1, "confirmed": true, "why": "one short sentence in Russian"}]}\n```'
+    )
+
+
 def _task(skill: str, project: str, iid: int) -> str:
     return f"Run the {skill} skill for merge request !{iid} of the GitLab project {project}."
 
@@ -172,9 +192,10 @@ def review_prompt(
     attachments_dir: str = "",
     descriptors: str = "",
     localization: str = "",
+    checks: str = "",
 ) -> str:
     own_note = f"{_OWN_MR}\n\n" if own else ""
-    descriptors_note = "".join(f"{text}\n\n" for text in (descriptors, localization) if text)
+    descriptors_note = "".join(f"{text}\n\n" for text in (descriptors, localization, checks) if text)
     lessons_note = f"{lessons}\n\n" if lessons else ""
     people_note = f"{people}\n\n" if people else ""
     extra = [rule for rule in (attachment_rules(attachments_dir, iid), people_rules(authors or [])) if rule]
@@ -419,4 +440,3 @@ Output the complete new profile, sections exactly as below, in one block:
 If nothing changes, output the current profile unchanged.""",
     ]
     return "\n\n".join(parts)
-
