@@ -26,13 +26,15 @@ async def vpn_request(endpoint: str, line: str, timeout_s: float = 45.0) -> str:
     """Send one request to the control port at ``host:port``; ``down`` if it is unreachable."""
     host, _, port = endpoint.rpartition(":")
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, int(port)), timeout_s)
+        async with asyncio.timeout(timeout_s):
+            reader, writer = await asyncio.open_connection(host, int(port))
     except (OSError, ValueError, TimeoutError):
         return "down"
     try:
         writer.write(line.encode() + b"\n")
         await writer.drain()
-        answer = await asyncio.wait_for(reader.readline(), timeout_s)
+        async with asyncio.timeout(timeout_s):
+            answer = await reader.readline()
     except (OSError, TimeoutError):
         return "down"
     finally:
