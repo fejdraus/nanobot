@@ -140,12 +140,14 @@ def _sanitize_tool_schema(node: Any) -> Any:
     the outgoing schema is always valid. Operates on a caller-owned copy.
     """
     if isinstance(node, dict):
-        props = node.get("properties")
+        schema = cast(dict[str, Any], node)
+        props = schema.get("properties")
         if isinstance(props, dict):
-            for pdef in props.values():
-                if isinstance(pdef, dict) and not (
-                    pdef.keys() & {"type", "$ref", "anyOf", "oneOf", "allOf"}
+            for value in cast(dict[str, Any], props).values():
+                if isinstance(value, dict) and not (
+                    value.keys() & {"type", "$ref", "anyOf", "oneOf", "allOf"}
                 ):
+                    pdef = cast(dict[str, Any], value)
                     enum = pdef.get("enum")
                     if enum:
                         v = enum[0]
@@ -161,11 +163,11 @@ def _sanitize_tool_schema(node: Any) -> Any:
                         pdef["type"] = "array"
                     else:
                         pdef["type"] = "string"
-                _sanitize_tool_schema(pdef)
+                _sanitize_tool_schema(value)
         for key in ("items", "additionalProperties"):
-            if isinstance(node.get(key), dict):
-                _sanitize_tool_schema(node[key])
-    return node
+            if isinstance(schema.get(key), dict):
+                _sanitize_tool_schema(schema[key])
+    return cast(Any, node)
 
 
 def tool_parameters(schema: dict[str, Any]) -> Callable[[type[_ToolT]], type[_ToolT]]:

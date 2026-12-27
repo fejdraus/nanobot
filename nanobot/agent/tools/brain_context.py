@@ -24,18 +24,18 @@ not conflict on ``git merge upstream/main``. It relies on the upstream
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import re
-import urllib.request
 from pathlib import Path
 from typing import Any
 
+import httpx
 from loguru import logger
 
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.context import RequestContext
 from nanobot.runtime_context import RuntimeContextBlock, RuntimeContextProvider
+from nanobot.security.network import ProxyRoutes
 
 _DEFAULT_CLI_DIR = "/home/dietpi/brain"
 _RECALL_TIMEOUT_S = 8.0
@@ -110,14 +110,17 @@ def render_recall(entries: list[dict[str, Any]], limit_lines: int) -> str:
     return "\n".join(lines) if any("fact" in e for e in entries) else ""
 
 
-def _jev_scores(key: str, message: str, entries: list[dict[str, Any]]) -> dict[int, float]:
+async def _jev_scores(key: str, message: str, entries: list[dict[str, Any]]) -> dict[int, float]:
     questions = {f"f{i}": {"type": "noul", "instructions": {"question": _JEV_FACT_Q, "fact": fact_text(e)[:600]}}
                  for i, e in enumerate(entries) if "fact" in e}
-    body = json.dumps({"model": "jev-latest", "state": message[:4000], "questions": questions}).encode()
-    req = urllib.request.Request(_JEV_URL, data=body, headers={
-        "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=_JEV_TIMEOUT_S) as r:
-        resp = json.load(r)
+    async with httpx.AsyncClient(transport=ProxyRoutes().transport(), timeout=_JEV_TIMEOUT_S) as client:
+        r = await client.post(
+            _JEV_URL,
+            headers={"Authorization": f"Bearer {key}"},
+            json={"model": "jev-latest", "state": message[:4000], "questions": questions},
+        )
+    r.raise_for_status()
+    resp = r.json()
     answers = resp.get("answers") or (resp.get("result") or {}).get("answers") or {}
     out: dict[int, float] = {}
     for i in range(len(entries)):
@@ -238,7 +241,7 @@ class BrainAutoRecallTool(Tool):
         if key:
             entries = parse_recall(content)
             try:
-                probs = await asyncio.to_thread(_jev_scores, key, text, entries)
+                probs = await _jev_scores(key, text, entries)
             except Exception as e:
                 logger.info("brain recall filter: jev unavailable ({}) — unfiltered", e)
                 probs = None
