@@ -4,20 +4,16 @@ import { useQueuedGuidanceChatIds } from "@/lib/queued-guidance-presence";
 import type { EnrichedSession } from "@/lib/session-intelligence";
 import type { ActiveDialogueRow } from "@/lib/types";
 
-export interface ActiveDialogue {
+type WorkbenchTab = Partial<Pick<EnrichedSession, "workbenchTabKey" | "workbenchTabTitle">>;
+
+export interface ActiveDialogue extends WorkbenchTab, Partial<Pick<ActiveDialogueRow, "running" | "unread" | "pinned">> {
   key: string;
   title: string;
   handle?: EnrichedSession["session"]["handle"];
   projectKey?: string;
   projectName?: string;
   reason: "running" | "queued" | "recovery" | "updated" | "pinned" | "recent" | "viewed";
-  // Recovery and queue labels can mask these independent feed signals.
-  running?: boolean;
-  unread?: boolean;
-  pinned?: boolean;
   pinnable?: boolean;
-  workbenchTabKey?: string | null;
-  workbenchTabTitle?: string | null;
 }
 
 export const RECENT_CONVERSATION_MS = 30 * 60_000;
@@ -34,34 +30,36 @@ export function useDialogueFeed(client: DialogueClient) {
   const [sharedRows, setSharedRows] = useState<ActiveDialogueRow[]>([]);
   const [online, setOnline] = useState(false);
   const [views, setViews] = useState(() => new Map<string, number>());
-  const clearing = useRef(new Set<string>());
-  const unread = useRef(new Set<string>());
+  // Keep a clear in flight until a snapshot acknowledges it.
+  const unread = useRef(new Map<string, "unread" | "clearing">());
   useEffect(() => {
     const unsubscribe = client.onActiveDialogues(next => {
-      unread.current = new Set(next.filter(row => row.unread).map(row => row.key));
-      for (const key of clearing.current) if (!unread.current.has(key)) clearing.current.delete(key);
+      const previous = unread.current;
+      unread.current = new Map();
+      for (const { key, unread: pending } of next) {
+        if (pending) unread.current.set(key, previous.get(key) ?? "unread");
+      }
       setSharedRows(next);
     });
     const offStatus = client.onStatus(status => {
       setOnline(status === "open");
       if (status === "open") client.requestActiveDialogues();
-      else { clearing.current.clear(); unread.current.clear(); }
+      else unread.current.clear();
     });
     return () => { offStatus(); unsubscribe(); };
   }, [client]);
 
   const clearVisible = useCallback((keys: ReadonlySet<string>) => {
     for (const key of keys) {
-      if (!unread.current.has(key) || clearing.current.has(key)) continue;
-      clearing.current.add(key);
+      if (unread.current.get(key) !== "unread") continue;
+      unread.current.set(key, "clearing");
       client.updateActiveDialogue(key, { unread: false });
     }
   }, [client]);
-  // Only navigation intent renews a visit. Mounting/reading a visible pane can clear unread independently.
   const recordView = useCallback((key: string, temporary: boolean) => {
     if (temporary) setViews(previous => renew(previous, key, RECENT_VIEW_MS));
     else {
-      if (unread.current.has(key)) clearing.current.add(key);
+      if (unread.current.has(key)) unread.current.set(key, "clearing");
       client.updateActiveDialogue(key, { viewed: true, unread: false });
     }
   }, [client]);
@@ -72,32 +70,23 @@ export function useDialogueFeed(client: DialogueClient) {
 }
 
 export type TemporaryDialogue = Pick<EnrichedSession, "session" | "title" | "attention">;
-type Catalogue = ReadonlyMap<
-  string,
-  Pick<EnrichedSession, "session" | "title" | "project">
-  & Partial<Pick<EnrichedSession, "workbenchTabKey" | "workbenchTabTitle">>
->;
 interface Inputs {
-  catalog: Catalogue;
+  catalog: ReadonlyMap<string, Pick<EnrichedSession, "session" | "title" | "project"> & WorkbenchTab>;
   temporary: readonly TemporaryDialogue[];
   feed: ReturnType<typeof useDialogueFeed>;
   updatedChatIds: ReadonlySet<string>;
   visible: ReadonlySet<string>;
   deleting: ReadonlySet<string>;
   archived: ReadonlySet<string>;
+  fallbackTitle?: string;
 }
 
-function reasonFor(row: ActiveDialogueRow, now: number): ActiveDialogue["reason"] | null {
-  return row.recovery ? "recovery" : row.running ? "running" : row.queued ? "queued" : row.unread ? "updated"
-    : row.pinned ? "pinned" : row.active_until_ms > now ? "recent" : row.viewed_until_ms > now ? "viewed" : null;
-}
-
-export function useActiveDialogues(client: DialogueClient, { catalog, temporary, feed, deleting, archived, updatedChatIds, visible }: Inputs) {
+export function useActiveDialogues(client: DialogueClient, {
+  catalog, temporary, feed, deleting, archived, updatedChatIds, visible, fallbackTitle = "New topic",
+}: Inputs) {
   const { sharedRows, online, views, clearVisible } = feed;
   useEffect(() => { if (online) clearVisible(visible); }, [clearVisible, online, sharedRows, visible]);
 
-  // Publish only a new *local* unread edge. An inactive window must not reassert its
-  // old marker on refresh, or when a stale notice follows a read on another device.
   const previousUpdates = useRef(updatedChatIds);
   const pendingUpdates = useRef(new Set<string>());
   useEffect(() => {
@@ -106,9 +95,9 @@ export function useActiveDialogues(client: DialogueClient, { catalog, temporary,
       previousUpdates.current = updatedChatIds;
     }
     for (const id of pendingUpdates.current) {
-      const key = client.sessionKeyForChat(id);
       if (updatedChatIds.has(id)) {
-        if (!key) continue; // The first channel notice can precede its catalog mapping.
+        const key = client.sessionKeyForChat(id);
+        if (!key) continue;
         if (!visible.has(key) && !archived.has(key)) {
           if (!online || !catalog.has(key)) continue;
           client.updateActiveDialogue(key, { unread: true });
@@ -122,11 +111,10 @@ export function useActiveDialogues(client: DialogueClient, { catalog, temporary,
   const reportedQueues = useRef(new Map<string, string>());
   useEffect(() => {
     if (!online) return;
-    // Scan only actual local queues. A missing catalog row (including staged delete)
-    // isn't a dequeue, and an empty composer here can't clear another host's queue.
     for (const id of queued) {
+      if (reportedQueues.current.has(id)) continue;
       const key = client.sessionKeyForChat(id);
-      if (!key || reportedQueues.current.has(id) || !catalog.has(key) || archived.has(key)) continue;
+      if (!key || !catalog.has(key) || archived.has(key)) continue;
       client.updateActiveDialogue(key, { queued: true });
       reportedQueues.current.set(id, key);
     }
@@ -142,32 +130,33 @@ export function useActiveDialogues(client: DialogueClient, { catalog, temporary,
     if (privateChat && event.event === "turn_end") setCompletions(previous => renew(previous, event.chat_id, RECENT_CONVERSATION_MS));
   }), [client]);
 
-  // A temporary admission lives between server sequence numbers. Hiding a durable
-  // row changes neither its slot nor this anchor; a true re-entry has a new sequence.
   const previousAnchors = useRef<ReadonlyMap<string, number>>(new Map());
   const [tick, expire] = useReducer(n => n + 1, 0);
   const { rows, anchors, expiresAt } = useMemo(() => {
     const now = Date.now();
     let expiresAt = Infinity;
+    function timedReason(recent = 0, viewed = 0): ActiveDialogue["reason"] | null {
+      const until = recent > now ? recent : viewed;
+      if (!(until > now)) return null;
+      expiresAt = Math.min(expiresAt, until);
+      return recent > now ? "recent" : "viewed";
+    }
     const local = new Map<string, ActiveDialogue>();
     for (const { session, title, attention } of temporary) {
-      const recent = completions.get(session.chatId) ?? 0;
-      const viewed = views.get(session.key) ?? 0;
       const reason = attention === "running" ? "running" : queued.has(session.chatId) ? "queued"
-        : recent > now ? "recent" : viewed > now ? "viewed" : null;
-      if (!reason) continue;
-      local.set(session.key, { key: session.key, title, reason, pinned: false, pinnable: false });
-      if (reason === "recent") expiresAt = Math.min(expiresAt, recent);
-      if (reason === "viewed") expiresAt = Math.min(expiresAt, viewed);
+        : timedReason(completions.get(session.chatId), views.get(session.key));
+      if (reason) local.set(session.key, { key: session.key, title, reason, pinned: false, pinnable: false });
     }
     const anchors = new Map<string, number>();
-    let tail = sharedRows.reduce((max, row) => Math.max(max, row.sequence), -1);
-    for (const [key, sequence] of previousAnchors.current) {
-      if (!local.has(key)) continue;
-      anchors.set(key, sequence);
-      tail = Math.max(tail, sequence);
+    if (local.size) {
+      let tail = sharedRows.reduce((max, row) => Math.max(max, row.sequence), -1);
+      for (const [key, sequence] of previousAnchors.current) {
+        if (!local.has(key)) continue;
+        anchors.set(key, sequence);
+        tail = Math.max(tail, sequence);
+      }
+      for (const key of local.keys()) if (!anchors.has(key)) anchors.set(key, tail);
     }
-    for (const key of local.keys()) if (!anchors.has(key)) anchors.set(key, tail);
 
     const rows: ActiveDialogue[] = [];
     const slots = anchors.entries();
@@ -181,14 +170,13 @@ export function useActiveDialogues(client: DialogueClient, { catalog, temporary,
     for (const row of sharedRows) {
       if (!row.pinned) emitLocalBefore(row.sequence);
       if (deleting.has(row.key) || archived.has(row.key)) continue;
-      const reason = reasonFor(row, now);
+      const reason = row.recovery ? "recovery" : row.running ? "running" : row.queued ? "queued"
+        : row.unread ? "updated" : row.pinned ? "pinned" : timedReason(row.active_until_ms, row.viewed_until_ms);
       if (!reason) continue;
-      if (reason === "recent") expiresAt = Math.min(expiresAt, row.active_until_ms);
-      if (reason === "viewed") expiresAt = Math.min(expiresAt, row.viewed_until_ms);
       const info = catalog.get(row.key);
       rows.push({
         key: row.key,
-        title: info?.title ?? row.key,
+        title: info?.title ?? fallbackTitle,
         handle: info?.session.handle,
         projectKey: info?.project.key ?? undefined,
         projectName: info && !info.project.isGeneral ? info.project.name : undefined,
@@ -203,7 +191,7 @@ export function useActiveDialogues(client: DialogueClient, { catalog, temporary,
     }
     emitLocalBefore(Infinity);
     return { rows, anchors, expiresAt };
-  }, [archived, catalog, completions, deleting, queued, sharedRows, temporary, tick, views]);
+  }, [archived, catalog, completions, deleting, fallbackTitle, queued, sharedRows, temporary, tick, views]);
   useLayoutEffect(() => { previousAnchors.current = anchors; }, [anchors]);
   useEffect(() => {
     if (!Number.isFinite(expiresAt)) return;

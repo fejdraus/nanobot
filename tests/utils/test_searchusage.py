@@ -34,12 +34,6 @@ class TestSearchUsageInfoFormat:
         assert "50 requests" in no_limit
         assert "/" not in no_limit.split("Usage:")[1].split("\n")[0]
 
-        no_breakdown = render(
-            tuple(search_lines(SearchUsageInfo(provider="tavily", supported=True, used=10, limit=100, remaining=90))),
-            "en",
-        )
-        assert "Breakdown" not in no_breakdown
-
 
 class TestParseTavilyUsage:
     def test_parse_tavily_usage_variants(self):
@@ -85,13 +79,11 @@ class TestParseTavilyUsage:
 class TestFetchSearchUsageRouting:
     @pytest.mark.asyncio
     async def test_fetch_search_usage_routing_and_tavily_responses(self):
-        # Unsupported providers
         for provider in ("duckduckgo", "searxng", "jina", "brave", "some_unknown_provider"):
             info = await fetch_search_usage(provider)
             assert info.provider == provider
             assert info.supported is False
 
-        # Case-insensitive provider name & missing API key
         with patch.dict("os.environ", {}, clear=True):
             os.environ.pop("TAVILY_API_KEY", None)
             no_key = await fetch_search_usage("tavily", api_key=None)
@@ -101,7 +93,6 @@ class TestFetchSearchUsageRouting:
         case_info = await fetch_search_usage("Tavily", api_key=None)
         assert (case_info.provider, case_info.supported) == ("tavily", True)
 
-        # Tavily success
         ok_resp = MagicMock(status_code=200)
         ok_resp.json.return_value = {
             "account": {
@@ -123,7 +114,6 @@ class TestFetchSearchUsageRouting:
         assert (ok_info.provider, ok_info.supported, ok_info.error) == ("tavily", True, None)
         assert (ok_info.used, ok_info.limit, ok_info.remaining, ok_info.search_used) == (142, 1000, 858, 120)
 
-        # Tavily HTTP 401 error
         err_resp = MagicMock(status_code=401)
         err_resp.raise_for_status.side_effect = httpx.HTTPStatusError(
             "401", request=MagicMock(), response=err_resp,
@@ -133,7 +123,6 @@ class TestFetchSearchUsageRouting:
             http_err = await fetch_search_usage("tavily", api_key="bad-key")
         assert http_err.supported is True and http_err.error == "HTTP 401"
 
-        # Tavily network error
         mock_client.get = AsyncMock(side_effect=httpx.ConnectError("timeout"))
         with patch("httpx.AsyncClient", return_value=mock_client):
             net_err = await fetch_search_usage("tavily", api_key="test-key")

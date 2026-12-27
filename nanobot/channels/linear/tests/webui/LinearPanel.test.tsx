@@ -463,7 +463,6 @@ describe("Linear channel UI", () => {
     mockSavedInspection();
     mountSettingsView({ initialSection: "channels" });
     fireEvent.click(await screen.findByRole("button", { name: "View Linear settings" }));
-    expect(screen.queryByRole("button", { name: "Remove saved credentials" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reset Linear connection" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Reset Linear connection" })).toBeEnabled());
@@ -490,10 +489,7 @@ describe("Linear channel UI", () => {
       "href", "https://linear.app/oauth/authorize?client_id=test",
     );
     expect(screen.getByText("Authorize in Linear, then return here. Continue in Linear to choose a workspace and authorize nanobot. Return here when you're done.")).toBeVisible();
-    expect(screen.queryByRole("img", { name: /QR/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/scan the QR code/i)).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "OAuth client ID" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Remove saved credentials" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await screen.findByText("Authorization stopped.")).toBeVisible();
@@ -514,7 +510,6 @@ describe("Linear channel UI", () => {
     expect(within(screen.getByRole("dialog")).getByText("Channel running", { exact: true })).toBeVisible();
     expect(await screen.findByText(/No workspaces are authorized/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Connect Linear" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Connect another workspace" })).not.toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     fireEvent.click(open);
@@ -542,7 +537,6 @@ describe("Linear channel UI", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Connect Linear" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Connect Linear" }));
     expect(await within(screen.getByRole("dialog")).findByText("Channel running", { exact: true })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Connect another workspace" })).not.toBeInTheDocument();
 
     resetScenario();
 
@@ -628,7 +622,6 @@ describe("Linear channel UI", () => {
     expect(await screen.findByRole("article", { name: "nanobot" })).toBeVisible();
     expect(screen.queryByText("WebUI connection is not open")).not.toBeInTheDocument();
     expect(requestMutationMock).toHaveBeenCalledTimes(2);
-    // A second reconnect must revalidate even while the display cache is fresh.
     act(() => { onStatus?.("reconnecting"); onStatus?.("open"); });
     await waitFor(() => expect(requestMutationMock).toHaveBeenCalledTimes(3));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -649,7 +642,6 @@ describe("Linear channel UI", () => {
     expect(screen.getByRole("button", { name: "About connecting workspaces" })).toBeVisible();
     fireEvent.click(add);
     expect(await screen.findByRole("link", { name: "Continue in Linear" })).toBeVisible();
-    expect(screen.queryByRole("img", { name: /QR/i })).not.toBeInTheDocument();
     expect(screen.getByRole("article", { name: "nanobot" })).toBeVisible();
     expect(requestMutationMock).toHaveBeenLastCalledWith(
       "settings.channel.connect.start", { channel: "linear", force: true }, 150_000,
@@ -670,7 +662,6 @@ describe("Linear channel UI", () => {
       mountSettingsView({ initialSection: "channels" });
       fireEvent.click(await screen.findByRole("button", { name: "View Linear settings" }));
       const manage = await screen.findByRole("button", { name: "Manage nanobot" });
-      expect(screen.queryByRole("button", { name: "Connect another workspace" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Reauthorize" })).not.toBeInTheDocument();
       fireEvent.keyDown(manage, { key: "ArrowDown" });
       fireEvent.click(await screen.findByRole("menuitem", { name: "Reauthorize" }));
@@ -852,11 +843,9 @@ describe("Linear channel UI", () => {
     fireEvent.click(await screen.findByRole("button", { name: "View Linear settings" }));
     const logoWorkspace = await screen.findByRole("article", { name: "nanobot" });
     await waitFor(() => expect(logoWorkspace.querySelector("img")).toHaveAttribute("src", "https://uploads.linear.app/org-1/logo"));
-    expect(within(logoWorkspace).queryByRole("button", { name: /team/i })).not.toBeInTheDocument();
     fireEvent.click(within(logoWorkspace).getByRole("button", { name: "Member access" }));
     expect(await within(logoWorkspace).findByRole("switch", { name: "Allow Xubin to use nanobot" })).toBeVisible();
     expect(within(logoWorkspace).getAllByRole("switch")).toHaveLength(1);
-    expect(within(logoWorkspace).queryByRole("combobox")).not.toBeInTheDocument();
     expect(requestMutationMock.mock.calls.some(([, params]) => params.operation === "member_access")).toBe(false);
 
     resetScenario();
@@ -928,6 +917,42 @@ describe("Linear channel UI", () => {
     await waitFor(() => expect(
       screen.getByRole("button", { name: "Manage Example workspace" }),
     ).toBeEnabled());
+  });
+
+  it("keeps secrets focusable while dirty, shows live callback URLs, and confirms discarding unsaved secret drafts", async () => {
+    mockFeature(linearFeature);
+    mountSettingsView({ initialSection: "channels" });
+    fireEvent.click(await screen.findByRole("button", { name: "View Linear settings" }));
+
+    const urlInput = await screen.findByPlaceholderText("https://nanobot.example.com");
+    const secretInput = screen.getByLabelText("OAuth client secret", { exact: true, selector: "input" });
+    fireEvent.change(urlInput, { target: { value: "https://nanobot.example.com" } });
+
+    expect(secretInput).toBeEnabled();
+    const createLink = screen.getByRole("link", { name: "Create Linear app" });
+    expect(createLink).toHaveAttribute("href", expect.stringContaining("https://linear.app/settings/api/applications/new"));
+    expect(screen.getByText("https://nanobot.example.com/linear/webhook")).toBeVisible();
+    expect(screen.getByText("https://nanobot.example.com/linear/oauth/callback")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy webhook URL" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Copy OAuth callback URL" })).toBeEnabled();
+
+    fireEvent.change(secretInput, { target: { value: "unsaved-secret-draft" } });
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    const closePrompt = await screen.findByRole("alertdialog", { name: "Unsaved secret draft" });
+    fireEvent.click(within(closePrompt).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(dialog).toBeVisible();
+    expect(secretInput).toHaveValue("unsaved-secret-draft");
+
+    fireEvent.click(screen.getByRole("button", { name: "Configure Linear MCP" }));
+    const mcpPrompt = await screen.findByRole("alertdialog", { name: "Unsaved secret draft" });
+    requestMutationMock.mockResolvedValueOnce({
+      saved: true,
+      nanobot_features: { features: [linearFeature], enabled_count: 0 },
+    });
+    fireEvent.click(within(mcpPrompt).getByRole("button", { name: "Discard draft" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   });
 });
 

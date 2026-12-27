@@ -1,10 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import type messages from "@/i18n/locales/en/common.json";
 
 const VOICE_RECORDING_MAX_MS = 120_000;
 const VOICE_RECORDING_MIN_MS = 650;
@@ -14,10 +9,7 @@ const VOICE_WAVEFORM_SILENT_HEIGHT = 3;
 const VOICE_WAVEFORM_MIN_HEIGHT = 7;
 const VOICE_WAVEFORM_MAX_HEIGHT = 34;
 const VOICE_MIN_LEVEL = 0.018;
-const VOICE_WAVEFORM_IDLE_LEVELS = Array.from(
-  { length: VOICE_WAVEFORM_BAR_COUNT },
-  () => VOICE_WAVEFORM_SILENT_HEIGHT,
-);
+const VOICE_WAVEFORM_IDLE_LEVELS = Array<number>(VOICE_WAVEFORM_BAR_COUNT).fill(VOICE_WAVEFORM_SILENT_HEIGHT);
 const VOICE_MIME_CANDIDATES = [
   "audio/webm;codecs=opus",
   "audio/webm",
@@ -27,223 +19,175 @@ const VOICE_MIME_CANDIDATES = [
 
 export interface VoiceRecording {
   startedAt: number;
-  audio: Pick<VoiceAudioState, "analyser" | "context"> | null;
+  audio: { analyser: AnalyserNode; context: AudioContext } | null;
 }
-export type VoiceRecorderErrorKey =
-  | "failed"
-  | "insecureContext"
-  | "noDevice"
-  | "notConfigured"
-  | "permission"
-  | "tooLong"
-  | "tooShort"
-  | "unsupported";
+export type VoiceRecorderErrorKey = keyof typeof messages.thread.composer.voiceErrors;
 
 interface VoiceRecorderOptions {
   disabled?: boolean;
   onError: (key: VoiceRecorderErrorKey) => void;
   onTranscript: (text: string) => void;
   onTranscribeAudio?: (dataUrl: string, options?: { durationMs?: number }) => Promise<string>;
-  /** When true, convert recorded audio to WAV before sending (needed for providers that don't support WebM). */
   wantsWav?: boolean;
 }
 
-export function useVoiceRecorder({
-  disabled,
-  onError,
-  onTranscript,
-  onTranscribeAudio,
-  wantsWav = false,
-}: VoiceRecorderOptions) {
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<BlobPart[]>([]);
-  const streamRef = useRef<MediaStream | null>(null);
-  const audioRef = useRef<VoiceAudioState | null>(null);
-  const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdActiveRef = useRef(false);
-  const startPendingRef = useRef(false);
-  const stopAfterStartRef = useRef(false);
-  const suppressClickRef = useRef(false);
-  const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const shortcutActiveRef = useRef(false);
+type Timer = ReturnType<typeof setTimeout>;
+type RecordingRun = { capture?: Capture };
+interface Capture {
+  stream?: MediaStream;
+  recorder?: MediaRecorder;
+  audio?: ReturnType<typeof startWaveform>;
+  maxTimer?: Timer;
+  stopAfterStart?: boolean;
+}
+
+export function useVoiceRecorder({ disabled, onError, onTranscript, onTranscribeAudio, wantsWav = false }: VoiceRecorderOptions) {
   const [session, setSession] = useState<"idle" | "transcribing" | VoiceRecording>("idle");
   const state = typeof session === "string" ? session : "recording" as const;
-
-  const clearSuppressClickTimer = useCallback(() => clearTimer(suppressClickTimerRef), []);
-
-  const suppressNextClick = useCallback(() => {
-    clearSuppressClickTimer();
-    suppressClickRef.current = true;
-    suppressClickTimerRef.current = setTimeout(() => {
-      suppressClickRef.current = false;
-      suppressClickTimerRef.current = null;
-    }, 500);
-  }, [clearSuppressClickTimer]);
-
-  const stopWaveform = useCallback(() => {
-    const audio = audioRef.current;
-    audioRef.current = null;
-    if (!audio) return;
-    audio.source.disconnect();
-    audio.analyser.disconnect();
-    void audio.context.close().catch(() => undefined);
-  }, []);
-
-  const startWaveform = useCallback((stream: MediaStream) => {
-    const AudioContextCtor = audioContextConstructor();
-    if (!AudioContextCtor) return null;
-    stopWaveform();
-    try {
-      const context = new AudioContextCtor();
-      const source = context.createMediaStreamSource(stream);
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.68;
-      source.connect(analyser);
-      const audio = { analyser, context, source };
-      audioRef.current = audio;
-      void context.resume().catch(() => undefined);
-      return audio;
-    } catch {
-      stopWaveform();
-      return null;
-    }
-  }, [stopWaveform]);
-
-  const cleanupRecording = useCallback(() => {
-    clearTimer(holdTimerRef);
-    clearTimer(maxTimerRef);
-    stopWaveform();
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    mediaRecorderRef.current = null;
-    startPendingRef.current = false;
-    shortcutActiveRef.current = false;
-  }, [stopWaveform]);
-
-  const stopRecording = useCallback(() => {
-    const recorder = mediaRecorderRef.current;
-    if (!recorder || recorder.state === "inactive") return;
-    recorder.stop();
-  }, []);
-
-  const stopRecordingWhenReady = useCallback(() => {
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      stopRecording();
-    } else if (startPendingRef.current) {
-      stopAfterStartRef.current = true;
-    }
-  }, [stopRecording]);
-
-  const startRecording = useCallback(async () => {
-    if (!onTranscribeAudio || state !== "idle" || startPendingRef.current) return;
-    if (window.isSecureContext === false) {
-      onError("insecureContext");
-      return;
-    }
-    const mediaDevices = navigator.mediaDevices;
-    const MediaRecorderCtor = mediaRecorderConstructor();
-    if (!mediaDevices?.getUserMedia || !MediaRecorderCtor) {
-      onError("unsupported");
-      return;
-    }
-    startPendingRef.current = true;
-    try {
-      const stream = await mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorderCtor(stream, mediaRecorderOptions(MediaRecorderCtor));
-      chunksRef.current = [];
-      streamRef.current = stream;
-      mediaRecorderRef.current = recorder;
-      const startedAt = Date.now();
-      const audio = startWaveform(stream);
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunksRef.current.push(event.data);
-      };
-      recorder.onstop = () => {
-        const chunks = chunksRef.current.splice(0);
-        const durationMs = Math.max(0, Date.now() - startedAt);
-        const mimeType = recorder.mimeType || "audio/webm";
-        cleanupRecording();
-        if (chunks.length === 0) {
-          setSession("idle");
-          return;
-        }
-        if (durationMs < VOICE_RECORDING_MIN_MS) {
-          setSession("idle");
-          onError("tooShort");
-          return;
-        }
-        setSession("transcribing");
-        const blob = new Blob(chunks, { type: mimeType });
-        const audioPromise = wantsWav ? convertBlobToWav(blob) : blobToDataUrl(blob);
-        void audioPromise
-          .then((dataUrl) => onTranscribeAudio(dataUrl, { durationMs }))
-          .then(onTranscript)
-          .catch((error) => onError(transcriptionErrorKey(error)))
-          .finally(() => setSession("idle"));
-      };
-      recorder.start();
-      setSession({ startedAt, audio });
-      maxTimerRef.current = setTimeout(stopRecording, VOICE_RECORDING_MAX_MS);
-    } catch (error) {
-      cleanupRecording();
-      setSession("idle");
-      onError(recordingErrorKey(error));
-    }
-  }, [
-    cleanupRecording,
-    onError,
-    onTranscribeAudio,
-    onTranscript,
-    startWaveform,
-    state,
-    stopRecording,
-    wantsWav,
-  ]);
-
-  const startRecordingWithDeferredStop = useCallback(() => {
-    stopAfterStartRef.current = false;
-    void startRecording().then(() => {
-      if (!stopAfterStartRef.current) return;
-      stopAfterStartRef.current = false;
-      stopRecording();
-    });
-  }, [startRecording, stopRecording]);
-
-  const beginPress = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    if (!onTranscribeAudio || disabled || state !== "idle") return;
-    clearTimer(holdTimerRef);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Some embedded runtimes do not expose pointer capture for toolbar buttons.
-    }
-    holdTimerRef.current = setTimeout(() => {
-      holdTimerRef.current = null;
-      holdActiveRef.current = true;
-      suppressNextClick();
-      startRecordingWithDeferredStop();
-    }, VOICE_HOLD_START_MS);
-  }, [disabled, onTranscribeAudio, startRecordingWithDeferredStop, state, suppressNextClick]);
-
-  const endPress = useCallback(() => {
-    const wasHoldRecording = holdActiveRef.current;
-    clearTimer(holdTimerRef);
-    if (!wasHoldRecording) return;
-    holdActiveRef.current = false;
-    suppressNextClick();
-    stopRecordingWhenReady();
-  }, [stopRecordingWhenReady, suppressNextClick]);
+  const canStart = !disabled && !!onTranscribeAudio && state === "idle";
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+  const active = useRef<RecordingRun | null>(null);
+  const hold = useRef({ pointer: false, shortcut: false }).current;
+  const holdTimer = useRef<Timer>();
+  const suppressed = useRef<Timer>();
 
   const consumeSuppressedClick = useCallback(() => {
-    if (!suppressClickRef.current) return false;
-    clearSuppressClickTimer();
-    suppressClickRef.current = false;
+    if (suppressed.current === undefined) return false;
+    clearTimeout(suppressed.current);
+    suppressed.current = undefined;
     return true;
-  }, [clearSuppressClickTimer]);
+  }, []);
+  const suppressNextClick = useCallback(() => {
+    clearTimeout(suppressed.current);
+    suppressed.current = setTimeout(consumeSuppressedClick, 500);
+  }, [consumeSuppressedClick]);
+
+  const cancelPress = useCallback(() => {
+    clearTimeout(holdTimer.current);
+    hold.pointer = false;
+  }, [hold]);
+
+  const releaseCapture = useCallback(() => {
+    cancelPress();
+    hold.shortcut = false;
+    const run = active.current;
+    if (!run?.capture) return;
+    const { recorder, audio, stream, maxTimer } = run.capture;
+    delete run.capture;
+    clearTimeout(maxTimer);
+    if (audio) {
+      audio.source.disconnect();
+      audio.analyser.disconnect();
+      void audio.context.close().catch(() => undefined);
+    }
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      try {
+        if (recorder.state !== "inactive") recorder.stop();
+      } catch { /* Recorder may already have stopped. */ }
+    }
+    stopTracks(stream);
+  }, [cancelPress, hold]);
+
+  const finish = useCallback(() => {
+    active.current = null;
+    setSession("idle");
+  }, []);
+
+  const cancelRecording = useCallback(() => {
+    releaseCapture();
+    finish();
+  }, [finish, releaseCapture]);
+
+  const stopRecording = useCallback(() => {
+    const capture = active.current?.capture;
+    if (!capture) return;
+    if (!capture.recorder) capture.stopAfterStart = true;
+    else if (capture.recorder.state !== "inactive") capture.recorder.stop();
+  }, []);
+
+  const startRecording = useCallback(async () => {
+    if (!canStart || disabledRef.current || !onTranscribeAudio || active.current) return;
+    if (window.isSecureContext === false) return onError("insecureContext");
+    const { mediaDevices } = navigator;
+    const { MediaRecorder } = window;
+    if (!mediaDevices?.getUserMedia || !MediaRecorder) return onError("unsupported");
+
+    // Identity guards both the permission prompt and the asynchronous transcription.
+    const capture: Capture = {};
+    const run: RecordingRun = { capture };
+    active.current = run;
+    const current = () => active.current === run;
+    try {
+      const stream = await mediaDevices.getUserMedia({ audio: true });
+      if (!current()) return stopTracks(stream);
+      capture.stream = stream;
+      const mimeType = VOICE_MIME_CANDIDATES.find(type => MediaRecorder.isTypeSupported?.(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      capture.recorder = recorder;
+      const chunks: Blob[] = [];
+      const startedAt = Date.now();
+      capture.audio = startWaveform(stream);
+      recorder.ondataavailable = event => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.onstop = async () => {
+        if (!current()) return;
+        const durationMs = Math.max(0, Date.now() - startedAt);
+        const type = recorder.mimeType || "audio/webm";
+        if (!chunks.length || durationMs < VOICE_RECORDING_MIN_MS) {
+          cancelRecording();
+          if (chunks.length) onError("tooShort");
+          return;
+        }
+        releaseCapture();
+        setSession("transcribing");
+        try {
+          const blob = new Blob(chunks, { type });
+          const dataUrl = await (wantsWav ? convertBlobToWav(blob) : blobToDataUrl(blob));
+          if (!current()) return;
+          const transcript = await onTranscribeAudio(dataUrl, { durationMs });
+          if (current() && transcript !== null) onTranscript(transcript);
+        } catch (error) {
+          if (current()) onError(transcriptionErrorKey(error));
+        } finally {
+          if (current()) finish();
+        }
+      };
+      recorder.start();
+      setSession({ startedAt, audio: capture.audio });
+      capture.maxTimer = setTimeout(stopRecording, VOICE_RECORDING_MAX_MS);
+      if (capture.stopAfterStart) queueMicrotask(() => { if (current()) stopRecording(); });
+    } catch (error) {
+      if (!current()) return;
+      cancelRecording();
+      onError(error instanceof Error && error.name === "NotFoundError" ? "noDevice" : "permission");
+    }
+  }, [canStart, cancelRecording, finish, onError, onTranscribeAudio, onTranscript, releaseCapture, stopRecording, wantsWav]);
+
+  const beginPress = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!canStart || (event.pointerType === "mouse" && event.button !== 0)) return;
+    clearTimeout(holdTimer.current);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch { /* Embedded runtimes may not expose pointer capture. */ }
+    holdTimer.current = setTimeout(() => {
+      if (disabledRef.current) return;
+      hold.pointer = true;
+      suppressNextClick();
+      void startRecording();
+    }, VOICE_HOLD_START_MS);
+  }, [canStart, hold, startRecording, suppressNextClick]);
+
+  const endHold = useCallback((source: keyof typeof hold) => {
+    if (source === "pointer") clearTimeout(holdTimer.current);
+    if (!hold[source]) return;
+    hold[source] = false;
+    if (source === "pointer") suppressNextClick();
+    stopRecording();
+  }, [hold, stopRecording, suppressNextClick]);
 
   const handleClick = useCallback(() => {
     if (consumeSuppressedClick()) return;
@@ -252,24 +196,30 @@ export function useVoiceRecorder({
   }, [consumeSuppressedClick, startRecording, state, stopRecording]);
 
   const beginShortcutHold = useCallback(() => {
-    if (!onTranscribeAudio || disabled || state !== "idle" || shortcutActiveRef.current) return;
-    shortcutActiveRef.current = true;
-    startRecordingWithDeferredStop();
-  }, [disabled, onTranscribeAudio, startRecordingWithDeferredStop, state]);
+    if (!canStart || hold.shortcut) return;
+    hold.shortcut = true;
+    void startRecording();
+  }, [canStart, hold, startRecording]);
 
-  const endShortcutHold = useCallback(() => {
-    if (!shortcutActiveRef.current) return;
-    shortcutActiveRef.current = false;
-    stopRecordingWhenReady();
-  }, [stopRecordingWhenReady]);
+  const endPress = useCallback(() => endHold("pointer"), [endHold]);
+  const endShortcutHold = useCallback(() => endHold("shortcut"), [endHold]);
 
-  useEffect(() => cleanupRecording, [cleanupRecording]);
-  useEffect(() => () => clearSuppressClickTimer(), [clearSuppressClickTimer]);
+  useEffect(() => {
+    // An active hold still needs endPress to stop the recording.
+    if (disabled) clearTimeout(holdTimer.current);
+  }, [disabled]);
+  useEffect(() => () => {
+    releaseCapture();
+    active.current = null;
+    clearTimeout(suppressed.current);
+  }, [releaseCapture]);
 
   return {
     beginShortcutHold,
     beginPress,
-    buttonDisabled: disabled || state === "transcribing",
+    buttonDisabled: (Boolean(disabled) && state === "idle") || state === "transcribing",
+    cancelPress,
+    cancelRecording,
     consumeSuppressedClick,
     endShortcutHold,
     endPress,
@@ -279,18 +229,39 @@ export function useVoiceRecorder({
   };
 }
 
-interface VoiceAudioState {
-  analyser: AnalyserNode;
-  context: AudioContext;
-  source: MediaStreamAudioSourceNode;
+function stopTracks(stream?: MediaStream) {
+  stream?.getTracks().forEach(track => track.stop());
 }
 
-/** The visual meter samples the active analyser; its frames do not update the composer. */
+function audioContextConstructor(): typeof AudioContext | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+}
+
+function startWaveform(stream: MediaStream) {
+  const AudioCtx = audioContextConstructor();
+  if (!AudioCtx) return null;
+  let context: AudioContext | undefined;
+  try {
+    context = new AudioCtx();
+    const source = context.createMediaStreamSource(stream);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.68;
+    source.connect(analyser);
+    void context.resume().catch(() => undefined);
+    return { analyser, context, source };
+  } catch {
+    void context?.close().catch(() => undefined);
+    return null;
+  }
+}
+
 export function useVoiceRecordingMeter({ audio, startedAt }: VoiceRecording) {
   const [levels, setLevels] = useState(VOICE_WAVEFORM_IDLE_LEVELS);
-  const [elapsedLabel, setElapsedLabel] = useState(() => formatVoiceElapsed(Date.now() - startedAt));
+  const [elapsedLabel, setElapsedLabel] = useState(() => formatVoiceElapsed(startedAt));
   useEffect(() => {
-    const interval = window.setInterval(() => setElapsedLabel(formatVoiceElapsed(Date.now() - startedAt)), 250);
+    const interval = window.setInterval(() => setElapsedLabel(formatVoiceElapsed(startedAt)), 250);
     return () => window.clearInterval(interval);
   }, [startedAt]);
   useEffect(() => {
@@ -301,7 +272,7 @@ export function useVoiceRecordingMeter({ audio, startedAt }: VoiceRecording) {
       if (audio.context.state === "closed") return;
       if (audio.context.state === "running") {
         audio.analyser.getByteTimeDomainData(data);
-        const height = waveformHeightFromLevel(voiceLevelFromSamples(data));
+        const height = waveformHeight(data);
         setLevels(previous => [...previous.slice(1), height]);
       } else {
         void audio.context.resume().catch(() => undefined);
@@ -314,147 +285,78 @@ export function useVoiceRecordingMeter({ audio, startedAt }: VoiceRecording) {
   return { levels, elapsedLabel };
 }
 
-function clearTimer(ref: { current: ReturnType<typeof setTimeout> | null }) {
-  if (ref.current !== null) {
-    clearTimeout(ref.current);
-    ref.current = null;
-  }
-}
-
-function mediaRecorderOptions(MediaRecorderCtor: MediaRecorderConstructor): MediaRecorderOptions | undefined {
-  const mimeType = VOICE_MIME_CANDIDATES.find((type) => MediaRecorderCtor.isTypeSupported?.(type));
-  return mimeType ? { mimeType } : undefined;
-}
-
-type MediaRecorderConstructor = typeof MediaRecorder;
-
-function mediaRecorderConstructor(): MediaRecorderConstructor | undefined {
-  if (typeof window === "undefined") return undefined;
-  const browserWindow = window as Window & {
-    MediaRecorder?: MediaRecorderConstructor;
-  };
-  return browserWindow.MediaRecorder;
-}
-
-function formatVoiceElapsed(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
+function formatVoiceElapsed(startedAt: number): string {
+  const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function audioContextConstructor(): typeof AudioContext | undefined {
-  if (typeof window === "undefined") return undefined;
-  return window.AudioContext
-    ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-}
-
-function voiceLevelFromSamples(samples: ArrayLike<number>): number {
-  if (samples.length === 0) return 0;
+function waveformHeight(samples: Uint8Array): number {
   let sum = 0;
-  for (let index = 0; index < samples.length; index += 1) {
-    const centered = (samples[index] - 128) / 128;
+  for (const sample of samples) {
+    const centered = (sample - 128) / 128;
     sum += centered * centered;
   }
-  const rms = Math.sqrt(sum / samples.length);
-  return Math.min(1, Math.pow(rms * 4.2, 0.72));
-}
-
-function waveformHeightFromLevel(level: number): number {
+  const rms = samples.length ? Math.sqrt(sum / samples.length) : 0;
+  const level = Math.min(1, Math.pow(rms * 4.2, 0.72));
   if (level < VOICE_MIN_LEVEL) return VOICE_WAVEFORM_SILENT_HEIGHT;
-  const activeLevel = Math.min(1, (level - VOICE_MIN_LEVEL) / (1 - VOICE_MIN_LEVEL));
-  return Math.round(
-    VOICE_WAVEFORM_MIN_HEIGHT
-      + activeLevel * (VOICE_WAVEFORM_MAX_HEIGHT - VOICE_WAVEFORM_MIN_HEIGHT),
-  );
+  const activeLevel = (level - VOICE_MIN_LEVEL) / (1 - VOICE_MIN_LEVEL);
+  return Math.round(VOICE_WAVEFORM_MIN_HEIGHT + activeLevel * (VOICE_WAVEFORM_MAX_HEIGHT - VOICE_WAVEFORM_MIN_HEIGHT));
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error("invalid_data_url"));
-    };
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("invalid_data_url"));
     reader.onerror = () => reject(reader.error ?? new Error("read_failed"));
     reader.readAsDataURL(blob);
   });
 }
 
-/**
- * Convert any browser-recorded audio blob (typically webm/opus) to WAV
- * using the Web Audio API. This avoids sending unsupported formats
- * (e.g. webm) to ASR providers that only accept wav/mp3/mpeg.
- */
 async function convertBlobToWav(blob: Blob): Promise<string> {
   const AudioCtx = audioContextConstructor();
   if (!AudioCtx) return blobToDataUrl(blob);
-
   const arrayBuffer = await blob.arrayBuffer();
   const ctx = new AudioCtx();
   try {
-    const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-    const wavBlob = audioBufferToWav(audioBuffer);
-    return blobToDataUrl(wavBlob);
+    return blobToDataUrl(audioBufferToWav(await ctx.decodeAudioData(arrayBuffer)));
   } finally {
     void ctx.close();
   }
 }
 
 function audioBufferToWav(buffer: AudioBuffer): Blob {
-  const numChannels = buffer.numberOfChannels;
-  const sampleRate = buffer.sampleRate;
-  const format = 1; // PCM
-  const bitsPerSample = 16;
-
-  const channels: Float32Array[] = [];
-  for (let ch = 0; ch < numChannels; ch++) {
-    channels.push(buffer.getChannelData(ch));
-  }
-  const length = channels[0].length;
-  const interleaved = new Int16Array(length * numChannels);
-  for (let i = 0; i < length; i++) {
-    for (let ch = 0; ch < numChannels; ch++) {
-      const sample = Math.max(-1, Math.min(1, channels[ch][i]));
-      interleaved[i * numChannels + ch] = sample < 0
-        ? sample * 0x8000
-        : sample * 0x7FFF;
-    }
-  }
-
-  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
-  const blockAlign = numChannels * (bitsPerSample / 8);
-  const dataSize = interleaved.byteLength;
-  const headerSize = 44;
-  const totalSize = headerSize + dataSize;
-
-  const buffer2 = new ArrayBuffer(totalSize);
-  const view = new DataView(buffer2);
-
-  writeString(view, 0, "RIFF");
-  view.setUint32(4, totalSize - 8, true);
-  writeString(view, 8, "WAVE");
-
-  writeString(view, 12, "fmt ");
-  view.setUint32(16, 16, true); // sub-chunk size
-  view.setUint16(20, format, true);
-  view.setUint16(22, numChannels, true);
+  const { numberOfChannels, sampleRate } = buffer;
+  const channels = Array.from({ length: numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  const blockAlign = numberOfChannels * Int16Array.BYTES_PER_ELEMENT;
+  const dataSize = channels[0].length * blockAlign;
+  const wav = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(wav);
+  const writeString = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeString(0, "RIFF");
+  view.setUint32(4, wav.byteLength - 8, true);
+  writeString(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, numberOfChannels, true);
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, byteRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
   view.setUint16(32, blockAlign, true);
-  view.setUint16(34, bitsPerSample, true);
-
-  writeString(view, 36, "data");
+  view.setUint16(34, 16, true);
+  writeString(36, "data");
   view.setUint32(40, dataSize, true);
 
-  new Int16Array(buffer2, headerSize).set(interleaved);
-
-  return new Blob([buffer2], { type: "audio/wav" });
-}
-
-function writeString(view: DataView, offset: number, str: string): void {
-  for (let i = 0; i < str.length; i++) {
-    view.setUint8(offset + i, str.charCodeAt(i));
+  const interleaved = new Int16Array(wav, 44);
+  let offset = 0;
+  for (let i = 0; i < channels[0].length; i++) {
+    for (const channel of channels) {
+      const sample = Math.max(-1, Math.min(1, channel[i]));
+      interleaved[offset++] = sample * (sample < 0 ? 0x8000 : 0x7fff);
+    }
   }
+  return new Blob([wav], { type: "audio/wav" });
 }
 
 function transcriptionErrorKey(error: unknown): VoiceRecorderErrorKey {
@@ -462,10 +364,4 @@ function transcriptionErrorKey(error: unknown): VoiceRecorderErrorKey {
   if (detail === "not_configured") return "notConfigured";
   if (detail === "duration") return "tooLong";
   return "failed";
-}
-
-function recordingErrorKey(error: unknown): VoiceRecorderErrorKey {
-  const name = error instanceof Error ? error.name : "";
-  if (name === "NotFoundError") return "noDevice";
-  return "permission";
 }

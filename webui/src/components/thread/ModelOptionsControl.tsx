@@ -1,17 +1,26 @@
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CodexSpeedControl } from "@/components/ui/codex-speed-control";
+import { LoadingRing } from "@/components/ui/loading-ring";
 import { BlurMorph, useMotionAllowed } from "@/components/ui/motion-primitives";
 import { MOTION_SPRINGS } from "@/components/ui/motion-presets";
-import { ArrowLeft, Check, ChevronRight } from "@/icons";
+import { ArrowLeft, Check, ChevronRight, CircleAlert } from "@/icons";
 import type { ModelOptionsCapability, SessionModelOptions } from "@/lib/types";
 
+import { navigatePicker } from "./picker-navigation";
 import "./model-options-control.css";
 
 export interface ModelOptionsControlProps {
-  data: { value: SessionModelOptions; capability: ModelOptionsCapability; efforts: string[]; effortsPending: boolean } | null;
+  data: {
+    value: SessionModelOptions;
+    capability: ModelOptionsCapability;
+    efforts: string[];
+    effortsPending: boolean;
+    effortsFailed?: boolean;
+    onRetryEfforts?: () => void;
+  } | null;
   onChange: (value: SessionModelOptions) => void;
 }
 
@@ -26,14 +35,14 @@ export function thinkingOptions(data: ModelOptionsControlProps["data"]) {
   const values = new Set(data.efforts);
   if (preset) values.add(preset);
   if (selected) values.add(selected);
-  if (!values.size) return null;
+  const pending = data.effortsPending && (!values.size || [...values].some((value) => !data.efforts.includes(value)));
+  const failed = Boolean(data.effortsFailed) && !pending && !data.efforts.length;
+  if (!values.size && !pending && !failed) return null;
 
-  // Catalogs may list strongest first. Only rank levels the model actually offers.
   const scale = levels.filter((level) => data.efforts.includes(level));
   const others: (string | null)[] = [...values].filter((value) => !scale.includes(value));
-  if (preset === null) others.push(null);
-  const pending = data.effortsPending && [...values].some((value) => !data.efforts.includes(value));
-  return { selected, scale, others, pending, editable: !pending && scale.length + others.length > 1 };
+  if (preset === null && values.size > 0) others.push(null);
+  return { selected, scale, others, pending, failed, retry: data.onRetryEfforts, editable: !pending && scale.length + others.length > 1 };
 }
 
 type ThinkingOptions = NonNullable<ReturnType<typeof thinkingOptions>>;
@@ -43,7 +52,6 @@ function useThinkingName({ scale, others, pending }: ThinkingOptions) {
   const namedLevels = pending ? levels : scale;
   return (value: string | null) => {
     if (value === null) return others.includes("auto") ? t("settings.values.default") : t(`${thinking}.name.auto`);
-    // Out-of-catalog presets can be remapped by the provider. Show the saved value verbatim.
     return namedLevels.includes(value) || modes.has(value) ? t(`${thinking}.name.${value}`) : value;
   };
 }
@@ -51,19 +59,34 @@ function useThinkingName({ scale, others, pending }: ThinkingOptions) {
 export function ThinkingSummary({ options }: { options: ThinkingOptions }) {
   const name = useThinkingName(options);
   const animate = useMotionAllowed();
-  const { selected, scale, editable } = options;
+  const { selected, scale, editable, pending, failed } = options;
   return (
-    <span className="thinking-summary">
+    <span className="thinking-summary" data-pending={pending || undefined} data-failed={failed || undefined}>
       {editable && selected && scale.includes(selected) && (
         <span className="thinking-ticks" aria-hidden>
-          {scale.map((level) => <motion.i key={level} layoutId={animate ? level : undefined}
+          {scale.map((level) => <m.i key={level} layoutId={animate ? level : undefined}
             transition={MOTION_SPRINGS.smooth} data-current={level === selected || undefined} />)}
         </span>
       )}
-      <span className="max-w-28 truncate">{name(selected)}</span>
+      {(selected !== null || (!pending && !failed)) && <span className="max-w-28 truncate">{name(selected)}</span>}
+      {pending && <LoadingRing className="size-3.5 shrink-0" />}
+      {!pending && failed && <CircleAlert className="size-3.5 shrink-0 text-destructive" aria-hidden />}
       {editable && <ChevronRight className="size-3.5 shrink-0 rtl:rotate-180" aria-hidden />}
     </span>
   );
+}
+
+export function navigateModelOptions(event: React.KeyboardEvent, index: number, count: number, rtl?: boolean) {
+  return navigatePicker(event, index, count, "wrap", rtl);
+}
+
+export function focusModelOption(event: React.KeyboardEvent<HTMLDivElement>) {
+  const rail = event.currentTarget.getAttribute("role") === "menu";
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(rail ? "button" : '[role="option"]'));
+  const at = buttons.findIndex(button => button === (rail ? event.target : document.activeElement));
+  const rtl = rail ? getComputedStyle(event.currentTarget).direction === "rtl" : undefined;
+  const target = navigateModelOptions(event, at, buttons.length, rtl);
+  if (target !== undefined) buttons[target].focus();
 }
 
 export function ThinkingPicker({ options, onBack, onSelect }: {
@@ -82,7 +105,6 @@ export function ThinkingPicker({ options, onBack, onSelect }: {
   function choose(value: string | null, pointer = false) {
     if (returning.current !== undefined) return;
     if (value !== selected) onSelect(value);
-    // Keep the pressed rail under the finger until the browser dispatches the tap's click.
     if (pointer) returning.current = window.setTimeout(onBack, 160);
     else onBack();
   }
@@ -97,35 +119,49 @@ export function ThinkingPicker({ options, onBack, onSelect }: {
   }
   useLayoutEffect(restoreChecked, []);
 
-  function hit(event: PointerEvent<HTMLDivElement>) {
-    const rail = event.currentTarget;
-    const rect = rail.getBoundingClientRect();
-    const x = getComputedStyle(rail).direction === "rtl" ? rect.right - event.clientX : event.clientX - rect.left;
-    const at = Math.max(0, Math.min(scale.length - 1, Math.floor(x * scale.length / rect.width)));
-    return rail.querySelectorAll("button")[at];
+  function scrub(event: PointerEvent<HTMLDivElement>) {
+    const { currentTarget: rail, pointerId, clientX, clientY } = event;
+    if (event.type === "pointerdown") {
+      if (!event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      rail.setPointerCapture(pointerId);
+    } else if (!rail.hasPointerCapture(pointerId)) return;
+    const { top, bottom, left, right, width } = rail.getBoundingClientRect();
+    const x = getComputedStyle(rail).direction === "rtl" ? right - clientX : clientX - left;
+    const at = Math.max(0, Math.min(scale.length - 1, Math.floor(x * scale.length / width)));
+    const button = rail.querySelectorAll("button")[at];
+    if (event.type !== "pointerup") button.focus({ preventScroll: true });
+    else if (clientY >= top && clientY <= bottom && clientX >= left && clientX <= right) choose(button.value, true);
   }
 
-  // Hover, dragging and keys share one focus target so Enter always confirms the preview.
-  function item(value: string | null, short?: string) {
+  function item(value: string | null, position?: number) {
     const label = name(value);
-    return {
-      ref: selected === value ? checked : undefined,
-      role: "menuitemradio",
-      "aria-label": short && !label.startsWith(short) ? `${short} (${label})` : label,
-      "aria-checked": selected === value,
-      "data-preview": current === value || undefined,
-      tabIndex: current === value ? 0 : -1,
-      onFocus: () => setPreview(value),
-      onBlur: () => setPreview(undefined),
-      onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
-        if (event.pointerType === "mouse" && !event.buttons && returning.current === undefined) {
-          event.currentTarget.focus({ preventScroll: true });
-        }
-      },
-      onPointerLeave: (event: PointerEvent<HTMLButtonElement>) => {
-        if (!event.buttons && event.currentTarget === document.activeElement) restoreChecked();
-      },
-    };
+    const isLevel = position !== undefined && value !== null;
+    const short = isLevel ? t(`${thinking}.short.${value}`) : undefined;
+    const isChecked = selected === value;
+    return (
+      <button key={value ?? ""} type="button" role="menuitemradio" ref={isChecked ? checked : undefined}
+        className={isLevel ? "thinking-level" : undefined} value={isLevel ? value : undefined}
+        aria-label={short && !label.startsWith(short) ? `${short} (${label})` : label} aria-checked={isChecked}
+        data-preview={current === value || undefined} tabIndex={current === value ? 0 : -1}
+        onClick={event => { if (short === undefined || event.detail === 0) choose(value); }}
+        onFocus={() => setPreview(value)} onBlur={() => setPreview(undefined)}
+        onPointerMove={event => {
+          if (event.pointerType === "mouse" && !event.buttons && returning.current === undefined) {
+            event.currentTarget.focus({ preventScroll: true });
+          }
+        }}
+        onPointerLeave={event => {
+          if (!event.buttons && event.currentTarget === document.activeElement) restoreChecked();
+        }}>
+        {isLevel ? (
+          <span aria-hidden data-filled={position < index || undefined}>
+            <m.i layoutId={animate ? value : undefined} transition={MOTION_SPRINGS.smooth} />
+          </span>
+        ) : isChecked && <Check className="size-3.5 shrink-0" aria-hidden />}
+        {short ?? label}
+      </button>
+    );
   }
 
   return (
@@ -137,66 +173,18 @@ export function ThinkingPicker({ options, onBack, onSelect }: {
         {t(`${thinking}.title`)}
       </div>
       <div className="thinking-title"><BlurMorph contentKey={current ?? ""}>{name(current)}</BlurMorph></div>
-      <div role="menu" aria-label={t(`${thinking}.title`)}
-        onKeyDown={(event) => {
-          const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
-          const at = buttons.indexOf(event.target as HTMLButtonElement);
-          const step = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
-          const targets: Record<string, number> = {
-            ArrowLeft: at - step, ArrowRight: at + step, ArrowUp: at - 1, ArrowDown: at + 1,
-            Home: 0, End: buttons.length - 1,
-          };
-          const target = targets[event.key];
-          if (target === undefined) return;
-          event.preventDefault();
-          buttons[(target + buttons.length) % buttons.length].focus();
-        }}>
+      <div role="menu" aria-label={t(`${thinking}.title`)} onKeyDown={focusModelOption}>
         {scale.length > 0 && (
           <div className="thinking-rail" style={{ "--fill": `${100 * (index + 0.5) / scale.length}%` } as CSSProperties}
-            onMouseDown={(event) => event.preventDefault()}
-            onPointerDown={(event) => {
-              if (!event.isPrimary || event.button !== 0) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              hit(event).focus({ preventScroll: true });
-            }}
-            onPointerMove={(event) => {
-              if (event.currentTarget.hasPointerCapture(event.pointerId)) hit(event).focus({ preventScroll: true });
-            }}
-            onPointerUp={(event) => {
-              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-              const rect = event.currentTarget.getBoundingClientRect();
-              if (event.clientY >= rect.top && event.clientY <= rect.bottom && event.clientX >= rect.left && event.clientX <= rect.right) {
-                choose(hit(event).value, true);
-              }
-            }}
-            onLostPointerCapture={restoreChecked}>
+            onPointerDown={scrub} onPointerMove={scrub} onPointerUp={scrub} onLostPointerCapture={restoreChecked}>
             <div className="thinking-track" data-empty={index < 0 || undefined} aria-hidden />
-            {scale.map((level, i) => {
-              const short = t(`${thinking}.short.${level}`);
-              return (
-                <button key={level} type="button" className="thinking-level" value={level} {...item(level, short)}
-                  // Pointerup owns the gesture, even if a canceled touch synthesizes a click.
-                  onClick={(event) => { if (event.detail === 0) choose(level); }}>
-                  <span aria-hidden data-filled={i < index || undefined}>
-                    <motion.i layoutId={animate ? level : undefined} transition={MOTION_SPRINGS.smooth} />
-                  </span>
-                  {short}
-                </button>
-              );
-            })}
+            {scale.map(item)}
           </div>
         )}
         {scale.length > 0 && <div className="thinking-help">
           <BlurMorph contentKey={current ?? ""}>{help ? t(`${thinking}.help.${current ?? "auto"}`) : ""}</BlurMorph>
         </div>}
-        {others.length > 0 && <div className="thinking-extras">
-          {others.map((mode) => (
-            <button key={mode ?? ""} type="button" {...item(mode)} onClick={() => choose(mode)}>
-              {selected === mode && <Check className="size-3.5 shrink-0" aria-hidden />}
-              {name(mode)}
-            </button>
-          ))}
-        </div>}
+        {others.length > 0 && <div className="thinking-extras">{others.map(mode => item(mode))}</div>}
       </div>
     </div>
   );

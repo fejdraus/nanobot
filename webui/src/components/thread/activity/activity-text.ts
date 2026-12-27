@@ -61,7 +61,6 @@ export function formatActivityTarget(t: TFunction, action: string, target: strin
 
 const LEADING_ENV_ASSIGNMENT_RE = /^(?:(?:\$env:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s*;\s*)+|(?:(?:export|set)\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s*(?:&&|;|\s)\s*)+)/;
 
-/** Strip repetitive leading environment assignments for the compact single-line preview when a real command follows. */
 function stripLeadingEnvAssignments(command: string): string {
   const trimmed = command.trim();
   const stripped = trimmed.replace(LEADING_ENV_ASSIGNMENT_RE, "").trim();
@@ -87,7 +86,7 @@ export function summarizeShellCommand(
   };
 }
 
-function truncateMiddle(value: string, maxLength: number): string {
+export function truncateMiddle(value: string, maxLength: number): string {
   if (value.length <= maxLength) return value;
   const head = Math.ceil((maxLength - 1) * 0.62);
   const tail = Math.floor((maxLength - 1) * 0.38);

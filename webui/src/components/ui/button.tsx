@@ -5,7 +5,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "ui-button-transition inline-flex select-none items-center justify-center whitespace-nowrap rounded-control text-control-label font-medium ring-offset-background transition-[color,background-color,border-color,transform,scale] duration-150 motion-safe:enabled:active:[&:not(.composer-primary-action):not(.icon-action)]:scale-[0.975] motion-reduce:transition-none motion-reduce:active:transform-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+  "ui-button-transition inline-flex select-none items-center justify-center whitespace-nowrap rounded-control text-control-label font-medium ring-offset-background transition-[color,background-color,border-color,transform,scale] duration-150 motion-safe:enabled:active:[&:not(.composer-primary-action):not(.icon-action)]:scale-[0.975] motion-reduce:transition-none motion-reduce:active:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/85 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
   {
     variants: {
       variant: {
@@ -14,7 +14,7 @@ const buttonVariants = cva(
         destructive:
           "glass-tint bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:hover:bg-destructive",
         outline:
-          "glass-control border enabled:hover:text-accent-foreground",
+          "glass-control border border-border enabled:hover:text-accent-foreground",
         secondary: "glass-control text-secondary-foreground",
         ghost: "quiet-control hover:text-accent-foreground disabled:hover:bg-transparent disabled:hover:text-current",
         icon: "icon-action relative hover:text-foreground active:text-foreground disabled:hover:text-current",
@@ -44,20 +44,10 @@ interface ButtonProps
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, asChild = false, ...props }, ref) => {
     const Comp = asChild ? Slot : "button";
-    const iconOnly = size === "icon";
-    const isPill = !iconOnly && /\brounded-full\b/.test(className ?? "");
-    const resolvedVariant = iconOnly && variant === "ghost" ? "icon" : variant;
-    return (
-      <Comp
-        className={cn(
-          buttonVariants({ variant: resolvedVariant, size }),
-          isPill && size === "sm" && "px-4",
-          className,
-        )}
-        ref={ref}
-        {...props}
-      />
-    );
+    const resolvedVariant = size === "icon" && variant === "ghost" ? "icon" : variant;
+    const pillPadding = size === "sm" && /\brounded-full\b/.test(className ?? "") && "px-4";
+    const classes = cn(buttonVariants({ variant: resolvedVariant, size }), pillPadding, className);
+    return <Comp className={classes} ref={ref} {...props} />;
   },
 );
 Button.displayName = "Button";

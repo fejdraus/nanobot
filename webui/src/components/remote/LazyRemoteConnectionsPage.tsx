@@ -1,27 +1,30 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, PlugZapLargeIcon, RefreshCw } from "@/icons";
 import { StartupShell } from "@/components/StartupShell";
 import { SurfaceErrorBoundary } from "@/components/SurfaceErrorBoundary";
 import { Button } from "@/components/ui/button";
 import { hasAnyOverlayMounted, hasOpenDialogSurface } from "@/lib/dom-overlays";
+import { lazyWithPreload } from "@/lib/lazy-with-preload";
 import { cn } from "@/lib/utils";
+import type { RemotePageProps } from "./RemoteConnectionsPage";
 
-const RemoteConnectionsPage = lazy(async () => {
+const RemoteConnectionsPage = lazyWithPreload(async () => {
   const module = await import("./RemoteConnectionsPage");
   return { default: module.RemoteConnectionsPage };
 });
 
+export function preloadRemoteConnectionsPage(): Promise<void> {
+  return RemoteConnectionsPage.preload();
+}
+
 const hiddenSurface = "[hidden], [inert], [aria-hidden='true']";
 
-export function LazyRemoteConnectionsPage({ hostChromeInset, onBackToChat }: {
-  hostChromeInset?: boolean;
-  onBackToChat: () => void;
-}) {
+export function LazyRemoteConnectionsPage(props: RemotePageProps & { onBackToChat: () => void }) {
+  const { hostChromeInset, onBackToChat } = props;
   const { t } = useTranslation();
   const surface = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // Move keyboard input out of the remote iframe even before the directory loads.
     const node = surface.current;
     if (node && !node.closest(hiddenSurface) && !node.contains(document.activeElement) && !hasOpenDialogSurface()) {
       node.focus({ preventScroll: true });
@@ -35,7 +38,6 @@ export function LazyRemoteConnectionsPage({ hostChromeInset, onBackToChat }: {
       event.preventDefault();
       onBackToChat();
     };
-    // A selected host stops document key events before they reach window.
     document.addEventListener("keydown", leave);
     return () => document.removeEventListener("keydown", leave);
   }, [onBackToChat]);
@@ -69,7 +71,7 @@ export function LazyRemoteConnectionsPage({ hostChromeInset, onBackToChat }: {
       </div>
     }>
       <Suspense fallback={<StartupShell embedded surface="remote" />}>
-        <RemoteConnectionsPage hostChromeInset={hostChromeInset} />
+        <RemoteConnectionsPage {...props} />
       </Suspense>
     </SurfaceErrorBoundary>
   </div>;

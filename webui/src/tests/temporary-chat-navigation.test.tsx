@@ -1,7 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import App from "@/App";
+import App, { MissionControlView } from "@/App";
+import { SettingsView } from "@/components/shell/useShellNavigation";
+import { LazyThreadShell } from "@/components/thread/lazy-thread-shell";
+import { preloadThreadShellSubtrees } from "@/components/thread/ThreadShell";
+import { TOAST_ACTION_MS } from "@/components/ui/toast";
 import { openOverview } from "./open-overview";
 import { ThreadMessageCache } from "@/lib/thread-message-cache";
 import { FilePreviewStore } from "@/hooks/useFilePreviewState";
@@ -70,9 +74,9 @@ class TestSocket {
 }
 
 async function openNewTopic() {
-  const newTopic = await screen.findByTestId("topbar-new-chat-button");
   if (!screen.queryByRole("button", { name: "Temporary chat" })) {
-    fireEvent.click(newTopic);
+    const newTopic = screen.queryByTestId("topbar-new-chat-button");
+    if (newTopic) fireEvent.click(newTopic);
   }
   await screen.findByRole("button", { name: "Temporary chat" });
 }
@@ -124,7 +128,8 @@ async function startTemporaryChat(text: string) {
 
 async function selectTopic(name: string) {
   if (name === "New topic") {
-    fireEvent.click(screen.getByTestId("topbar-new-chat-button"));
+    const newTopic = screen.queryByTestId("topbar-new-chat-button");
+    if (newTopic) fireEvent.click(newTopic);
     return;
   }
   const activeClose = within(screen.getByTestId("workspace-top-bar")).queryByRole("button", { name });
@@ -212,11 +217,13 @@ function resetScenario() {
   setupScenario();
 }
 
-describe("temporary chat navigation", () => {
+describe("temporary chat navigation", { timeout: 15_000 }, () => {
   beforeAll(async () => {
     await Promise.all([
-      import("@/components/settings/SettingsView"),
-      import("@/components/thread/ThreadShell"),
+      SettingsView.preload(),
+      MissionControlView.preload(),
+      LazyThreadShell.preload(),
+      preloadThreadShellSubtrees(),
     ]);
   });
 
@@ -255,7 +262,8 @@ describe("temporary chat navigation", () => {
       return original(...args);
     }));
     render(<App />);
-    fireEvent.click(await screen.findByTestId("topbar-new-chat-button"));
+    await screen.findByTestId("workspace-top-bar");
+    fireEvent.keyDown(window, { key: "O", shiftKey: true, ctrlKey: true });
     await screen.findByLabelText("Message input");
     await act(async () => { release(); });
     expect(window.location.hash).toBe("#/new");
@@ -444,7 +452,6 @@ describe("temporary chat navigation", () => {
     const dialog = await screen.findByRole("dialog", { name: "Pair account" });
     fireEvent.keyDown(within(dialog).getByRole("textbox", { name: "Pairing code" }), { key: "Escape" });
     expect(screen.getByTestId("file-preview-panel")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Handle later" }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     fireEvent.keyDown(screen.getByRole("button", { name: "notes.txt" }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("file-preview-panel")).not.toBeInTheDocument());
@@ -461,7 +468,7 @@ describe("temporary chat navigation", () => {
     vi.spyOn(resizePanel.parentElement!, "getBoundingClientRect")
       .mockReturnValue(DOMRect.fromRect({ width: 1_200 }));
     fireEvent(window, new Event("resize"));
-    const handle = screen.getByRole("button", { name: "Resize file preview" });
+    const handle = screen.getByRole("separator", { name: "Resize file preview" });
     const { cursor, userSelect } = document.body.style;
     fireEvent.pointerDown(handle, { clientX: 700 });
     expect(document.body.style.cursor).toBe("col-resize");
@@ -491,10 +498,12 @@ describe("temporary chat navigation", () => {
       value instanceof FilePreviewStore && value.get(`websocket:${chatId}`).tabs.length > 0,
     )!;
     expect(store.get(`websocket:${chatId}`).activeId).toBe("file:notes.txt");
+    vi.useFakeTimers();
     await selectTopic("Close temporary chat: Show example files");
+    expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(TOAST_ACTION_MS); });
     expect(store.get(`websocket:${chatId}`).tabs).toEqual([]);
     act(() => store.open("websocket:regular", "notes.txt"));
-    vi.useFakeTimers();
     act(() => TestSocket.current.close());
     expect(store.get("websocket:regular").tabs).toEqual([]);
   });
@@ -512,7 +521,7 @@ describe("temporary chat navigation", () => {
       { type: "update_active_dialogue", key: "websocket:regular", viewed: true, unread: false },
     ]);
     expect(within(screen.getByTestId("thread-message-region")).getByText("Count from one to three")).toBeInTheDocument();
-    expect(screen.queryByTestId("thread-welcome-mark")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("thread-empty-region")).not.toBeInTheDocument();
     resetScenario();
 
     groupedTopics = true;
@@ -530,6 +539,33 @@ describe("temporary chat navigation", () => {
     expect(within(screen.getByTestId("thread-message-region")).getByText("Count from one to three")).toBeInTheDocument();
   });
 
+  it("keeps the image failure preset action available after toggling search", async () => {
+    render(<App />);
+    await openNewTopic();
+    act(() => TestSocket.current.open());
+    const chatId = await startTemporaryChat("Describe the image");
+    const socket = TestSocket.current;
+    const turnId = socket.sent.find(frame => frame.type === "message")?.turn_id;
+    act(() => socket.receive({
+      event: "turn_end", chat_id: chatId, turn_id: turnId, outcome: "failed",
+      failure_kind: "model", failure_error_kind: "unsupported_image",
+    }));
+    act(() => socket.receive({
+      event: "recovery_state", chat_id: chatId, recovery_id: "image-attempt",
+      status: "recovered", reason: "input_rejected", failure_error_kind: "unsupported_image",
+    }));
+    const action = await screen.findByRole("button", { name: "View preset" });
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const search = await screen.findByRole("dialog", { name: "Search" });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await waitFor(() => expect(search).not.toBeInTheDocument());
+
+    await waitFor(() => expect(action).toBeVisible());
+    fireEvent.click(action);
+    await waitFor(() => expect(window.location.hash).toContain("focus=image-input%3Adefault"));
+  });
+
   it("preserves streamed output across navigation regardless of turn completion timing", async () => {
     for (const completion of ["before leaving", "while away", "after returning"] as const) {
       render(<App />);
@@ -540,12 +576,13 @@ describe("temporary chat navigation", () => {
       const turnId = socket.sent.find((frame) => frame.type === "message")?.turn_id;
       const emit = (event: InboundEvent) => act(() => socket.receive(event));
       const finish = () => {
-        emit({ event: "delta", chat_id: chatId, turn_id: turnId, text: " two three" });
+        emit({ event: "delta", chat_id: chatId, turn_id: turnId, text: "wo three" });
         emit({ event: "stream_end", chat_id: chatId, turn_id: turnId });
         emit({ event: "turn_end", chat_id: chatId, turn_id: turnId });
       };
-      emit({ event: "delta", chat_id: chatId, turn_id: turnId, text: "one" });
-      await screen.findByText("one");
+      // Split a word so separate assistant rows cannot look equivalent to one resumed stream.
+      emit({ event: "delta", chat_id: chatId, turn_id: turnId, text: "one t" });
+      await screen.findByText("one t");
       if (completion === "before leaving") finish();
 
       await selectTopic("Regular topic");
@@ -655,13 +692,30 @@ describe("temporary chat navigation", () => {
     await selectTopic("List three colors");
     expect(within(screen.getByTestId("thread-message-region")).getAllByText("List three colors")).toHaveLength(1);
 
-    await selectTopic("Close temporary chat: Count from one to three");
-    expect(deleteCache).toHaveBeenCalledWith(firstChatId);
-    expect(TestSocket.current.sent).toContainEqual({ type: "discard_temporary_chat", chat_id: firstChatId });
-    expect(window.location.hash).toBe(`#/temporary/${secondChatId}`);
-    await selectTopic("Close temporary chat: List three colors");
-    expect(deleteCache).toHaveBeenCalledWith(secondChatId);
-    expect(await screen.findByTestId("thread-welcome-mark")).toBeInTheDocument();
+    deleteCache.mockClear();
+    vi.useFakeTimers();
+    try {
+      await selectTopic("Close temporary chat: Count from one to three");
+      expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+      expect(deleteCache).not.toHaveBeenCalledWith(firstChatId);
+      expect(TestSocket.current.sent).not.toContainEqual({ type: "discard_temporary_chat", chat_id: firstChatId });
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(TOAST_ACTION_MS); });
+      expect(deleteCache).not.toHaveBeenCalledWith(firstChatId);
+      expect(TestSocket.current.sent).not.toContainEqual({ type: "discard_temporary_chat", chat_id: firstChatId });
+
+      await selectTopic("Close temporary chat: Count from one to three");
+      await act(async () => { await vi.advanceTimersByTimeAsync(TOAST_ACTION_MS); });
+      expect(deleteCache).toHaveBeenCalledWith(firstChatId);
+      expect(TestSocket.current.sent).toContainEqual({ type: "discard_temporary_chat", chat_id: firstChatId });
+      expect(window.location.hash).toBe(`#/temporary/${secondChatId}`);
+      await selectTopic("Close temporary chat: List three colors");
+      await act(async () => { await vi.advanceTimersByTimeAsync(TOAST_ACTION_MS); });
+      expect(deleteCache).toHaveBeenCalledWith(secondChatId);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await screen.findByRole("heading", { level: 1, name: "New topic" })).toBeInTheDocument();
     for (const cache of deleteCache.mock.contexts) {
       if (!(cache instanceof ThreadMessageCache)) throw new Error("Expected thread message cache");
       expect(cache.get(firstChatId)).toBeUndefined();

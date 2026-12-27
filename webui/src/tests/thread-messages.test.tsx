@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Window as HappyWindow } from "happy-dom";
@@ -8,11 +9,14 @@ import {
   ThreadMessages,
   unitKeysForDisplay,
 } from "@/components/thread/ThreadMessages";
+import { AnswerStream } from "@/application/thread/thread-session";
+import { AnswerStreamContext } from "@/components/thread/streaming-answer";
 import { preloadMarkdownText } from "@/components/MarkdownText";
+import { projectWebuiThreadMessages } from "@/lib/thread-display-projection";
 import { projectThreadEvents } from "@/lib/thread-event-projection";
+import { ThreadTranscript } from "@/lib/thread-transcript";
 import type { UIMessage } from "@/lib/types";
 
-// These DOM tests exercise disclosure/source contracts; the real shadow renderer runs in browser tests.
 vi.mock("@/components/thread/activity/DiffSyntaxHighlight", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/thread/activity/DiffSyntaxHighlight")>();
   return { ...actual, DiffSyntaxHighlight: actual.PlainDiffLines };
@@ -67,7 +71,6 @@ describe("ThreadMessages", () => {
     expect(link).toHaveFocus();
     expect(link).toHaveAttribute("href", "https://example.com/?q=one#two");
     expect(link).toHaveAttribute("target", "_blank");
-    // Happy DOM follows native links; verify the event without accessing the network.
     const navigation = (window as unknown as HappyWindow).happyDOM.settings.navigation;
     const previous = navigation.disableMainFrameNavigation;
     navigation.disableMainFrameNavigation = true;
@@ -122,6 +125,80 @@ describe("ThreadMessages", () => {
 
     expect(onQuoteSelection).toHaveBeenCalledWith("selected answer", { unit: "a1", start: 4, end: 19 }, true);
     expect(removeAllRanges).toHaveBeenCalled();
+
+    fireEvent.pointerDown(screen.getByText("The selected answer excerpt"), { button: 0, pointerType: "mouse" });
+    document.dispatchEvent(new Event("selectionchange"));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(screen.queryByRole("button", { name: "Ask about selection" })).not.toBeInTheDocument();
+
+    fireEvent.pointerUp(window, { button: 0, pointerType: "mouse" });
+    expect(await screen.findByRole("button", { name: "Ask about selection" })).toBeInTheDocument();
+  });
+
+  it("keeps replayed reasoning out of the answer when more text arrives through the row stream", async () => {
+    await act(async () => { await preloadMarkdownText(); });
+    const transcript = new ThreadTranscript();
+    const turn = { chat_id: "chat", turn_id: "turn" };
+    const replay = { persisted: true, now: 0, createId: () => crypto.randomUUID() };
+    transcript.project({ ...turn, event: "user_message", starts_turn: true, turn_seq: 1, text: "Question" }, replay);
+    transcript.project({ ...turn, event: "reasoning_end", turn_seq: 2, text: "Check the evidence" }, replay);
+    const delta = { ...turn, event: "delta" as const, stream_id: "answer" };
+    transcript.project({ ...delta, turn_seq: 3, text: "First" }, replay);
+    const prior = transcript.messages.at(-1)!;
+    const stream = new AnswerStream();
+    render(
+      <AnswerStreamContext.Provider value={stream}>
+        <ThreadMessages messages={projectWebuiThreadMessages(transcript.messages)} activeTurnId="turn" isStreaming />
+      </AnswerStreamContext.Provider>,
+    );
+    const answer = (await screen.findByText("First")).closest<HTMLElement>("[data-assistant-message]")!;
+    expect(answer).not.toHaveTextContent("Check the evidence");
+
+    transcript.project({ ...delta, turn_seq: 4, text: " second" }, { now: Date.now(), createId: replay.createId });
+    act(() => { expect(stream.append(prior, transcript.messages.at(-1)!)).toBe(true); });
+    await waitFor(() => expect(answer).toHaveTextContent("First second"));
+    expect(answer).not.toHaveTextContent("Check the evidence");
+  });
+
+  it("updates the live answer without revisiting historical quotes and rechecks them on a structural change", async () => {
+    await act(async () => { await preloadMarkdownText(); });
+    const prompt: UIMessage = { id: "u", role: "user", turnId: "t", content: "Question", createdAt: 1 };
+    const reply: UIMessage = {
+      id: "a", role: "assistant", turnId: "t", turnPhase: "answer", content: "First", createdAt: 2,
+      streamId: "stream", isStreaming: true, projectionStartSeq: 2, turnSeq: 2,
+    };
+    const quotedUnits = new Set<string>();
+    const lookup = vi.spyOn(quotedUnits, "has");
+    const list = (messages: UIMessage[]) => (
+      <ThreadMessages messages={messages} activeTurnId="t" isStreaming quotedUnits={quotedUnits} />
+    );
+    const { rerender } = render(list([prompt, reply]));
+    const row = (await screen.findByText("First")).closest("[data-thread-display-unit]");
+    expect(row).not.toBeNull();
+    expect(lookup).toHaveBeenCalled();
+    lookup.mockClear();
+    const updated = { ...reply, turnSeq: 3, content: "First second", responseInputIds: ["input"] };
+    rerender(list([{ ...prompt }, updated]));
+    await waitFor(() => expect(row?.textContent).toContain("First second"));
+    expect(lookup).not.toHaveBeenCalled();
+
+    // The previous answer can still carry its streaming flag during a handoff.
+    const next: UIMessage = { ...prompt, id: "u2", turnId: "t2", content: "Follow up" };
+    const second: UIMessage = { ...reply, id: "a2", turnId: "t2", content: "New" };
+    const nextList = (text: string) => (
+      <ThreadMessages messages={[prompt, updated, next, { ...second, content: text }]}
+        activeTurnId="t2" isStreaming quotedUnits={quotedUnits} />
+    );
+    rerender(nextList("New"));
+    expect(lookup).toHaveBeenCalled();
+    lookup.mockClear();
+    rerender(nextList("New answer"));
+    await waitFor(() => expect(document.body.textContent).toContain("New answer"));
+    expect(lookup).not.toHaveBeenCalled();
+    expect(row?.isConnected).toBe(true);
+    expect(row?.textContent).toContain("First second");
+    rerender(list([{ ...prompt, content: "Edited" }, updated]));
+    expect(screen.getByText("Edited")).toBeTruthy();
   });
 
   it("preserves mounted markdown trees across completion, next prompt, and late tool activity", async () => {
@@ -232,7 +309,7 @@ describe("ThreadMessages", () => {
     }
   });
 
-  it("keeps tail answers mounted on new turns and recycles historical content via intersection batches", () => {
+  it("keeps tail answers mounted on new turns and recycles historical content via intersection batches", async () => {
     {
       const completed: UIMessage[] = [
         { id: "u1", role: "user", content: "question", createdAt: 1 },
@@ -258,7 +335,7 @@ describe("ThreadMessages", () => {
     resetScenario();
 
     {
-      let notify: (entries: Array<{ isIntersecting: boolean }>) => void = () => {};
+      let notify: (entries: Array<{ isIntersecting: boolean; boundingClientRect?: DOMRect }>) => void = () => {};
       vi.stubGlobal("IntersectionObserver", class {
         constructor(callback: typeof notify) { notify = callback; }
         observe() {}
@@ -272,7 +349,8 @@ describe("ThreadMessages", () => {
       const unit = screen.getByText("historical answer").closest<HTMLElement>("[data-thread-display-unit]")!;
       vi.spyOn(unit, "getBoundingClientRect").mockReturnValue({ height: 240 } as DOMRect);
 
-      act(() => notify([{ isIntersecting: false }]));
+      // The split pane added an action row after the observer sampled the message.
+      act(() => notify([{ isIntersecting: false, boundingClientRect: new DOMRect(0, 0, 640, 192) }]));
       expect(unit.style.height).toBe("240px");
       expect(unit.childElementCount).toBe(0);
       act(() => notify([{ isIntersecting: false }, { isIntersecting: true }]));
@@ -285,6 +363,68 @@ describe("ThreadMessages", () => {
       expect(screen.getByText("historical answer")).toBeVisible();
       expect(unit.style.height).toBe("");
       expect(view.container).toHaveTextContent("old question");
+    }
+
+    resetScenario();
+
+    {
+      let notifyIntersection: (entries: Array<{ isIntersecting: boolean }>) => void = () => {};
+      const resizeCallbacks: Array<ResizeObserverCallback> = [];
+      vi.stubGlobal("IntersectionObserver", class {
+        constructor(callback: typeof notifyIntersection) { notifyIntersection = callback; }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      });
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
+        observe() {}
+        disconnect() {}
+      });
+      const rootStyle = document.documentElement.style;
+      const previousSize = rootStyle.getPropertyValue("--text-reading-size");
+      rootStyle.setProperty("--text-reading-size", "16px");
+      try {
+        const view = render(<ThreadMessages messages={[
+          { id: "u1", role: "user", content: "old question", createdAt: 1 },
+          { id: "a1", role: "assistant", content: "historical answer", createdAt: 2 },
+          { id: "u2", role: "user", content: "latest question", createdAt: 3 },
+        ]} isStreaming={false} />);
+        const list = view.container.firstElementChild as HTMLElement;
+        const triggerResize = (width: number) => {
+          const entry = { target: list, contentRect: { width, height: 600 } } as unknown as ResizeObserverEntry;
+          for (const callback of resizeCallbacks) callback([entry], {} as ResizeObserver);
+        };
+        act(() => triggerResize(800));
+
+        const unit = screen.getByText("historical answer").closest<HTMLElement>("[data-thread-display-unit]")!;
+        vi.spyOn(unit, "getBoundingClientRect").mockReturnValue({ height: 240, width: 800 } as DOMRect);
+
+        act(() => notifyIntersection([{ isIntersecting: false }]));
+        expect(unit.style.height).toBe("240px");
+
+        const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle");
+        act(() => {
+          triggerResize(600);
+          triggerResize(500);
+          triggerResize(400);
+        });
+        const readingStyleCalls = () => getComputedStyleSpy.mock.calls.filter(
+          ([target]) => target === list || target === document.documentElement,
+        );
+        expect(readingStyleCalls()).toHaveLength(0);
+        expect(unit.style.height).toBe("320px");
+        await waitFor(() => expect(unit.style.height).toBe("480px"));
+        expect(readingStyleCalls()).toHaveLength(0);
+
+        act(() => {
+          rootStyle.setProperty("--text-reading-size", "24px");
+        });
+        await waitFor(() => expect(unit.style.height).toBe("720px"));
+      } finally {
+        if (previousSize) rootStyle.setProperty("--text-reading-size", previousSize);
+        else rootStyle.removeProperty("--text-reading-size");
+      }
     }
   });
 
@@ -384,8 +524,7 @@ describe("ThreadMessages", () => {
       expect(units[1].type === "activity" ? units[1].startedAtMs : undefined).toBe(startedAt);
 
       render(<ThreadMessages messages={messages} isStreaming />);
-      expect(screen.getByText("Running command 3m 50s")).toBeInTheDocument();
-      expect(screen.queryByText("Running command 10s")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Running command/ })).toHaveTextContent("Running command 3m 50s");
     }
 
     resetScenario();
@@ -443,13 +582,13 @@ describe("ThreadMessages", () => {
           runStartedAt={startedAt / 1000}
         />,
       );
-      expect(screen.getByText("Searching web 3m 35s")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Searching web/ })).toHaveTextContent("Searching web 3m 35s");
       expect(screen.queryByText("Worked 1s")).not.toBeInTheDocument();
-      expect(screen.queryByText("Thinking 3m 35s")).not.toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Thinking 3m 35s" })).not.toBeInTheDocument();
     }
   });
 
-  it("keeps live turn progress for empty answer frames, automation turns, and subagent creates", () => {
+  it("keeps live turn progress for empty answer frames and automation turns", () => {
     {
       render(
         <ThreadMessages
@@ -490,34 +629,6 @@ describe("ThreadMessages", () => {
       ]} isStreaming activeTurnId="automation" runStartedAt={(now - 3_000) / 1000} />);
       expect(screen.getByRole("button", { name: "Searching web 3s" })).toHaveAttribute("aria-expanded", "false");
       expect(screen.getByTestId("latest-activity-wheel")).toBeInTheDocument();
-      expect(screen.queryByTestId("activity-reasoning-marker")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("trajectory-reasoning-row")).not.toBeInTheDocument();
-    }
-
-    resetScenario();
-
-    {
-      render(
-        <ThreadMessages
-          messages={[
-            { id: "user", role: "user", content: "check", turnId: "turn", createdAt: 1 },
-            { id: "empty", role: "assistant", content: "", isStreaming: true, turnId: "turn", createdAt: 2 },
-            {
-              id: "create",
-              role: "tool",
-              kind: "trace",
-              content: 'subagent({"action":"create"})',
-              traces: ['subagent({"action":"create"})'],
-              turnId: "turn",
-              createdAt: 3,
-              toolEvents: [{ call_id: "call-1", name: "subagent", phase: "end", arguments: { action: "create" } }],
-            },
-          ]}
-          isStreaming
-          activeTurnId="turn"
-        />,
-      );
-      expect(screen.getByRole("button", { name: /^Running subtask / })).toHaveAttribute("aria-expanded", "false");
       expect(screen.queryByTestId("activity-reasoning-marker")).not.toBeInTheDocument();
       expect(screen.queryByTestId("trajectory-reasoning-row")).not.toBeInTheDocument();
     }
@@ -1160,7 +1271,7 @@ describe("ThreadMessages", () => {
     }
   });
 
-  it("replays tool outcomes in trace order and renders subagent trajectory steps", async () => {
+  it("replays tool outcomes in trace order and renders command trajectory steps", async () => {
     {
       const cliArgs = { name: "github", args: ["repo", "view"] };
       const mcpArgs = { url: "https://example.com/" };
@@ -1195,9 +1306,7 @@ describe("ThreadMessages", () => {
           kind: "progress",
           text: "Tools",
           tool_events: [
-            { call_id: "create", name: "subagent", phase: "end", arguments: { action: "create" } },
-            { call_id: "failed", name: "subagent", phase: "error", arguments: { action: "create" }, error: "Creation failed" },
-            { call_id: "check", name: "subagent", phase: "end", arguments: { action: "check" } },
+            { call_id: "read", name: "read_file", phase: "end", arguments: { path: "README.md" } },
             { call_id: "exec", name: "exec", phase: "end", arguments: { command: "pwd" } },
           ],
         },
@@ -1206,9 +1315,7 @@ describe("ThreadMessages", () => {
       render(<ThreadMessages messages={messages} />);
       fireEvent.click(await screen.findByRole("button", { name: /^Worked/ }));
       const content = within(screen.getByTestId("agent-activity-content"));
-      expect(content.getByText("Subtask")).toBeVisible();
-      expect(content.getByText("Subtask failed")).toBeVisible();
-      expect(content.getByText("Subtask done")).toBeVisible();
+      expect(content.getByText("README.md")).toBeVisible();
       const command = content.getByText("pwd");
       expect(command.closest("[data-trajectory-command]")).toHaveTextContent(/^\$\s*pwd$/);
     }
@@ -1470,8 +1577,12 @@ describe("ThreadMessages", () => {
     }
   });
 
-  it("shows automated provenance labels alongside message timestamps", () => {
-    for (const kind of ["cron", "local_trigger", "trigger"] as const) {
+  it("shows custom automation provenance icons alongside message timestamps", () => {
+    for (const [kind, icon] of [
+      ["cron", "scheduled-automation"],
+      ["local_trigger", "trigger"],
+      ["trigger", "trigger"],
+    ] as const) {
       render(<ThreadMessages messages={[
         {
           id: "answer",
@@ -1485,7 +1596,11 @@ describe("ThreadMessages", () => {
       const side = within(sideActions(answer));
       const time = side.getByRole("time");
       expect(time, `kind=${kind}`).toHaveAttribute("datetime", new Date(2).toISOString());
-      expect(time.nextElementSibling, `kind=${kind}`).toHaveTextContent(/^trigger$/);
+      const indicator = time.nextElementSibling!;
+      expect(indicator, `kind=${kind}`).toHaveAttribute("data-automation-trigger");
+      expect(indicator, `kind=${kind}`).toHaveAccessibleName("Review schedule");
+      expect(indicator, `kind=${kind}`).toHaveTextContent("");
+      expect(indicator.querySelector(`svg[data-icon="${icon}"]`), `kind=${kind}`).toBeInTheDocument();
       resetScenario();
     }
   });
@@ -1634,19 +1749,18 @@ describe("ThreadMessages", () => {
       render(<ThreadMessages messages={[
         { id: "original", role: "user", content: "original", createdAt: 1 },
         {
-          id: "created",
+          id: "read",
           role: "tool",
           kind: "trace",
-          content: 'subagent({"action":"create"})',
-          traces: ['subagent({"action":"create"})'],
+          content: 'read_file({"path":"notes.md"})',
+          traces: ['read_file({"path":"notes.md"})'],
           createdAt: 2,
-          toolEvents: [{ call_id: "call-1", name: "subagent", phase: "end", arguments: { action: "create" } }],
+          toolEvents: [{ call_id: "call-1", name: "read_file", phase: "end", arguments: { path: "notes.md" } }],
         },
         { id: "branch", role: "user", content: "branch prompt", createdAt: 3 },
       ]} forkBoundaryMessageCount={2} />);
       const divider = screen.getByText("Forked from history");
       expect(divider.compareDocumentPosition(screen.getByText("branch prompt")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.queryByText(/subtask created/i)).not.toBeInTheDocument();
     }
 
     resetScenario();
@@ -1758,5 +1872,39 @@ describe("ThreadMessages", () => {
         ["stopped", false],
       ]);
     }
+  });
+
+  it("toggles data-context-block-active on hover without re-rendering ThreadMessages", () => {
+    const onRender = vi.fn();
+    render(
+      <Profiler id="thread-messages-hover" onRender={onRender}>
+        <ThreadMessages
+          messages={[
+            { id: "u1", role: "user", content: "first prompt", createdAt: 100 },
+            { id: "a1", role: "assistant", content: "first answer", createdAt: 200 },
+            { id: "u2", role: "user", content: "second prompt", createdAt: 250 },
+            { id: "a2", role: "assistant", content: "second answer", createdAt: 300 },
+          ]}
+          isStreaming={false}
+        />
+      </Profiler>,
+    );
+
+    const row1 = screen.getByText("first answer").closest<HTMLElement>("[data-thread-display-unit]")!;
+    const row2 = screen.getByText("second answer").closest<HTMLElement>("[data-thread-display-unit]")!;
+    const initialRenders = onRender.mock.calls.length;
+
+    fireEvent.pointerEnter(row1, { pointerType: "mouse" });
+    expect(row1).toHaveAttribute("data-context-block-active", "true");
+    expect(row2).not.toHaveAttribute("data-context-block-active");
+
+    fireEvent.pointerEnter(row2, { pointerType: "mouse" });
+    expect(row1).not.toHaveAttribute("data-context-block-active");
+    expect(row2).toHaveAttribute("data-context-block-active", "true");
+
+    fireEvent.pointerLeave(row2, { pointerType: "mouse" });
+    expect(row2).not.toHaveAttribute("data-context-block-active");
+
+    expect(onRender).toHaveBeenCalledTimes(initialRenders);
   });
 });

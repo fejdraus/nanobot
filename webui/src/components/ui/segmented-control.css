@@ -14,6 +14,17 @@
     }
   }
 
+  @media (pointer: coarse) {
+    .segmented-control > button {
+      overflow-x: clip;
+      overflow-y: visible;
+    }
+
+    .segmented-control > button::before {
+      width: max(100%, 2.5rem);
+    }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .segmented-control-indicator[data-animate="true"] {
       transition-property: translate, scale;

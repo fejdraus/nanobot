@@ -49,7 +49,7 @@ This page is the complete configuration reference. For task-oriented setup, use 
 | Use a Claude subscription as the model | [Claude Code CLI](#claude-cli-provider) |
 | Review shell, workspace, and SSRF controls | [Security](#security) |
 | Control access and pairing | [Pairing](#pairing) |
-| Tune gateway jobs, sessions, and tools | [Gateway Heartbeat](#gateway-heartbeat), [Auto Compact](#auto-compact), [Tool Hint Max Length](#tool-hint-max-length) |
+| Tune gateway behavior, sessions, and tools | [Gateway Restart](#gateway-restart), [Auto Compact](#auto-compact), [Tool Hint Max Length](#tool-hint-max-length) |
 
 ## Where a Setting Lives
 
@@ -223,7 +223,7 @@ These variables are process-level switches. Set them in the same terminal, servi
 |----------|---------|-------------|
 | `NANOBOT_MAX_CONCURRENT_REQUESTS` | Unlimited | Maximum concurrently running inbound agent requests. Set a positive integer to apply a cap; unset, `0`, or a negative value means unlimited. |
 | `NANOBOT_LLM_TIMEOUT_S` | Unused | Model calls use streaming idle timeouts instead of a fixed total duration. Use `NANOBOT_STREAM_IDLE_TIMEOUT_S` to control stalled requests. |
-| `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `90` | Maximum idle wait, in seconds, for model streams, including internal tasks such as Dream, memory archiving, title generation, and Heartbeat evaluation. Each stream event renews the wait, including reasoning and tool-call deltas. Invalid or non-positive values are ignored; values above `3600` are clamped. |
+| `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `300` for OpenAI Codex, `90` otherwise | Maximum idle wait, in seconds, for model streams, including internal tasks such as Dream, memory archiving, and title generation. Each stream event renews the wait, including reasoning and tool-call deltas. Invalid or non-positive values are ignored; values above `3600` are clamped. |
 | `NANOBOT_OPENAI_COMPAT_TIMEOUT_S` | `120` | HTTP request timeout, in seconds, for direct non-streaming OpenAI-compatible provider calls. Streaming calls use `NANOBOT_STREAM_IDLE_TIMEOUT_S`. Invalid or non-positive values are ignored. |
 | `NANOBOT_WORKSPACE_SANDBOX_ENFORCED` | unset | Marks that an external workspace sandbox is already enforced. Truthy values (`1`, `true`, `yes`, `on`, `enabled`) use `NANOBOT_WORKSPACE_SANDBOX_PROVIDER` as the label; any other non-false value is treated as the provider name. |
 | `NANOBOT_WORKSPACE_SANDBOX_PROVIDER` | `unknown` | Display label for the external workspace sandbox when `NANOBOT_WORKSPACE_SANDBOX_ENFORCED` is truthy, for example `macos_app_sandbox` or `bwrap`. |
@@ -1431,8 +1431,6 @@ vllm serve meta-llama/Llama-3.1-8B-Instruct --port 8000
 
 </details>
 
-Contributor notes for adding new providers live in [`development.md`](./development.md#adding-an-llm-provider).
-
 ## Model Presets
 
 Open **Settings → Models → New preset**, give the preset a unique name, select its provider and model, and save. Use **Advanced options** for generation settings and request API selection. Select the saved preset in the chat composer.
@@ -1491,7 +1489,7 @@ Older configs may still contain a `label` inside a preset. It is accepted when l
 |-------|-------------|
 | `model` | Model name to use for this preset. |
 | `provider` | Provider name, or `"auto"` to use provider auto-detection. |
-| `maxTokens` | Maximum completion/output tokens. |
+| `maxTokens` | `"auto"` (default) fits each agent response to the remaining context, up to the model's built-in output limit or 32,768 tokens if unknown. Set a positive integer for a fixed limit. Codex OAuth manages its own output length and ignores this setting. |
 | `contextWindowTokens` | Context window size used by prompt building and consolidation decisions. |
 | `temperature` | Sampling temperature. |
 | `reasoningEffort` | Optional reasoning/thinking setting. Provider support varies. |
@@ -1674,8 +1672,6 @@ Use inline objects only when a fallback is not worth naming as a reusable preset
 
 Failover normally runs when the primary provider returns a fallbackable model/provider error before any answer text has been streamed. Stream-stall timeouts are the recovery exception: if the provider already emitted partial answer text and then stalls, nanobot closes the current stream segment and retries/fails over in a new segment. Typical fallback cases include timeouts, connection errors, 5xx server errors, 429 rate limits, overloads, authentication/permission failures such as invalid or expired credentials, and quota/balance exhaustion. It does not run for malformed requests, content filtering/refusals, or context-length/message-format errors.
 
-If fallback candidates use smaller `contextWindowTokens` values, nanobot builds context using the smallest window in the active chain so every candidate can receive the same prompt.
-
 ## Transcription Settings
 
 Open **Settings → Capabilities → Transcription**, enable it, select a provider and model, and set the language or recording limits under **Advanced options** when needed. Add missing provider credentials through **Settings → Models**. Save and follow any restart prompt.
@@ -1742,8 +1738,6 @@ Transcription credentials are intentionally not stored in `transcription`. Put t
 </details>
 
 Selecting a transcription provider does not configure credentials by itself. For example, the effective provider may default to Groq for compatibility, but transcription is only usable when `providers.groq.apiKey` or the matching environment-backed config is available. The Settings UI writes only the top-level `transcription` fields.
-
-If you are adding a new transcription provider, see [`development.md`](./development.md#adding-a-transcription-provider).
 
 ## Channel Settings
 
@@ -2150,7 +2144,7 @@ Keep whitelist entries as narrow as possible, such as a single host CIDR (`192.1
 
 DingTalk attachments, QQ outbound attachments fetched from URLs, and Weixin CDN transfers require public addresses. Adding a private media server to `tools.ssrfWhitelist` does not enable it for these transfers. Use a publicly reachable media endpoint instead.
 
-Web access and HTTP/SSE MCP connections can opt into the [shared network proxy](#shared-network-proxy). With **Use proxy** off, their normal environment proxy settings and `NO_PROXY` still apply.
+Web access and HTTP/SSE MCP connections can opt into the [shared network proxy](#shared-network-proxy). With **Use proxy** on, `network.proxy` takes precedence over environment proxies. With it off, requests use `HTTP_PROXY` or `HTTPS_PROXY` for the target scheme and fall back to `ALL_PROXY` if unset. In either mode, web search, page reading and remote MCP connect directly to destinations listed in `NO_PROXY`. For example, `example.com` and `.example.com` cover the domain and its subdomains, `example.com:443` limits the exclusion to port 443, and `*` bypasses all proxies.
 
 Set the address in **Settings → Advanced → Shared proxy**, then enable **Use proxy** under **Settings → Capabilities → Web access → Configure → Advanced options**. This switch applies to web search and page reading; providers and MCP connections have their own switches. Your browser uses its own network settings. Follow any restart prompt. You can configure the proxy before enabling web access.
 
@@ -2164,7 +2158,7 @@ Set the address in **Settings → Advanced → Shared proxy**, then enable **Use
 > ```
 >
 > </details>
-> Web requests still enforce URL safety checks when using a proxy. Use only trusted proxies: the proxy controls final DNS resolution and outbound access. With **Use proxy** enabled and a shared proxy configured, `web_fetch` can read links that only the proxy can resolve. Configure the proxy to block destinations the agent should not reach, including private networks. The shared proxy takes precedence over environment proxy settings, including `NO_PROXY`.
+> `web_fetch` and remote MCP connections can use the selected proxy to resolve names that local DNS cannot resolve. Use only trusted proxies and configure them to block destinations the agent should not reach, including private networks.
 
 ### `tools.web`
 
@@ -2457,7 +2451,7 @@ AnySearch works out of the box with no key, via its anonymous quota (lower rate 
 
 Create a key at [platform.deepseek.com](https://platform.deepseek.com). Set `tools.web.search.apiKey` directly or with a `${VAR_NAME}` reference. Missing credentials cause a configuration error, with no provider fallback.
 
-Queries are limited to 128 Unicode characters after trimming whitespace; longer queries are rejected. See the [DeepSeek Search API documentation](https://api-docs.deepseek.com/zh-cn/guides/search/) for search syntax, pricing, and account-wide rate limits.
+Queries must contain 1–10,000 Unicode characters after trimming leading and trailing whitespace. See the [DeepSeek Search API documentation](https://api-docs.deepseek.com/zh-cn/guides/search/) for search syntax, pricing, and account-wide rate limits.
 
 #### `tools.web.search`
 
@@ -2663,7 +2657,7 @@ For API keys, tokens, and other secrets, see [Environment Variables for Secrets]
 | `tools.exec.sandbox` | `""` | Sandbox backend for shell commands. `"bwrap"` (Linux) or `"seatbelt"` (macOS) restricts filesystem access to the workspace (read-write), media (read-only), required system paths and configured extra binds. The workspace's parent is denied except for allowed roots; keep secrets outside the workspace and binds. Automatically enables workspace restriction for file tools. `"bwrap"` requires bubblewrap (`apt install bubblewrap`; pre-installed in Docker). `"seatbelt"` uses macOS `sandbox-exec(1)`; it sets `HOME` and `TMPDIR` to the workspace rather than sharing host temporary directories. Use `mktemp "$TMPDIR/job.XXXXXX"` for macOS shell scratch files. Neither backend restricts network access. Windows logs a warning and runs commands without OS sandboxing. |
 | `tools.exec.sandboxLauncher` | `""` | Optional absolute path to a sandbox launcher from a trusted publisher on the gateway. Empty keeps the existing system lookup. An override must resolve to an executable regular file owned by root, with root-owned parent directories and no group/other write permission or write access for the gateway's non-root account. It must be outside the workspace and extra writable binds. nanobot resolves symlinks and rechecks the path before each command; it does not install, elevate privileges, or trust the agent's `PATH`. |
 | `tools.exec.enable` | `true` | When `false`, the shell `exec` tool is not registered at all. Use this to completely disable shell command execution. |
-| `tools.exec.denyPatterns` / `tools.exec.allowPatterns` | `[]` / `[]` | Regexes match lowercased command text before execution when workspace restriction is active for the turn (`tools.exec.sandbox` is configured, or `tools.restrictToWorkspace` / WebUI **Workspace only** mode is active; skipped when running without a sandbox in unrestricted or WebUI **Full access** mode). Deny patterns supplement built-in rules and match anywhere. If allow patterns are set, every top-level command segment must fully match one; this overrides deny patterns. |
+| `tools.exec.denyPatterns` / `tools.exec.allowPatterns` | `[]` / `[]` | Your rules apply in every access mode, including **Full access**. Regexes match lowercased command text. Deny patterns match anywhere. If you set allow patterns, every top-level command segment must fully match one. A full match overrides both custom and built-in deny patterns. Built-in deny patterns, internal URL checks and path checks apply only when workspace restriction is active or a shell sandbox is configured. |
 | `tools.exec.maxRuntime` | `3600` | Default hard runtime in seconds for shell commands, measured from process start even while output is arriving. Set `0` only in trusted configuration to allow unlimited runtime. |
 | `tools.exec.maxRuntimeLimit` | `86400` | Positive upper bound in seconds for explicit model-requested hard runtimes. Independent of `maxRuntime`; it does not limit or change the trusted default. |
 | `tools.exec.idleTimeout` | `300` | Seconds without stdout or stderr before the idle action applies. Set `0` to disable inactivity checks. |
@@ -2823,38 +2817,9 @@ nanobot agent -m "/pairing approve ABCD-EFGH"
 ```
 
 
-## Gateway Heartbeat
+## Gateway Restart
 
-The WebUI has no control for heartbeat registration or its interval. Configure these fields directly in `config.json` and restart the gateway.
-
-The gateway can run a protected heartbeat cron job that periodically checks `HEARTBEAT.md` in the active workspace. This is enabled by default when you run `nanobot gateway`.
-
-```json
-{
-  "gateway": {
-    "heartbeat": {
-      "enabled": true,
-      "intervalS": 1800
-    }
-  }
-}
-```
-
-If `HEARTBEAT.md` has tasks under `## Active Tasks`, the agent executes them and sends only useful/actionable results to the most recently active chat target. If the file has no active tasks, or the result is routine with nothing useful to report, the heartbeat is skipped silently.
-
-Use `HEARTBEAT.md` for recurring background checks that should not notify you on every run. For a scheduled task that normally sends its result back to the chat where it was created, use the `cron` tool.
-
-The heartbeat appears as `heartbeat` when you list cron jobs, but cannot be removed with the `cron` tool. To disable periodic checks, set `gateway.heartbeat.enabled` to `false` and restart the gateway.
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `gateway.heartbeat.enabled` | `true` | Register the built-in heartbeat cron job on gateway startup. |
-| `gateway.heartbeat.intervalS` | `1800` | Seconds between heartbeat checks. |
-| `gateway.restartMode` | `auto` | Restart strategy for `/restart`: `auto` uses `spawn` on Windows foreground runs and `exec` elsewhere. Use `exit` with Windows service wrappers such as WinSW or nssm so the service manager owns the restart. |
-
-### Custom heartbeat evaluator prompt
-
-To customize which heartbeat results trigger a notification, place your prompt at `<workspace>/prompts/evaluator.md`. Start from the bundled `evaluator.md` prompt and keep its instruction to call `evaluate_notification`; without that call, no notification is sent.
+`gateway.restartMode` defaults to `auto`. With this setting, `/restart` uses `spawn` on Windows foreground runs and `exec` elsewhere. Use `exit` with Windows service wrappers such as WinSW or nssm so the service manager owns the restart.
 
 
 ## Subagent Concurrency

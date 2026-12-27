@@ -51,7 +51,7 @@ function ChatBindingPreview() {
   const [targetTitle, setTargetTitle] = useState("");
   return <><StatePicker label={t("controls.chatBinding.state")} value={mode} options={["ready", "pending", "load-error", "conflict"]} onChange={setMode} />
     <Dialog><DialogTrigger asChild><Button variant="outline">{t("controls.chatBinding.setChat")}</Button></DialogTrigger>
-      <DialogContent aria-describedby={undefined} className="max-w-[520px] gap-0 p-0">
+      <DialogContent padding="none" showCloseButton={false} aria-describedby={undefined} className="flex max-h-[calc(100dvh-2rem)] max-w-[520px] flex-col">
         <AutomationChatBindingView job={mode === "pending" ? { ...task, state: { pending: true } } : task}
           data={data} loadError={mode === "load-error"} showBrandLogos={false} onReload={() => setMode("ready")}
           onSave={async (_task, values) => {
@@ -61,7 +61,7 @@ function ChatBindingPreview() {
             setData((current) => ({ ...current, current: target, revision: `${current.revision}-next` }));
             setTargetTitle(target.title);
           }}>{(picker) => <>
-            <DialogHeader className="px-6 pb-4 pr-12 pt-5"><DialogTitle>{task.name}</DialogTitle></DialogHeader>
+            <DialogHeader chrome showCloseButton className="pb-4"><DialogTitle>{task.name}</DialogTitle></DialogHeader>
             <div className="px-6 pb-6">{picker}</div>
           </>}</AutomationChatBindingView>
       </DialogContent>
@@ -125,7 +125,11 @@ export const runtimeSettingsExamples: ComponentExample[] = [
     description: "controls.about.description",
     options: "controls.about.options",
     code: '<AboutSettingsView reportIssueUrl={reportIssueUrl} versionCheck={<VersionCheckRowView currentVersion={version} checking={checking} result={result} onCheck={check} />} starLink={<StarLinkView onActivate={star} />} />' },
-  { title: "controls.appearance.title", files: ["webui/src/components/settings/overview/AppearanceSettingsView.tsx"], Preview: AppearancePreview,
+  { title: "controls.appearance.title", files: [
+    "webui/src/components/settings/overview/AppearanceSettingsView.tsx",
+    "webui/src/components/settings/overview/ReadingSettings.tsx",
+    "webui/src/components/settings/overview/BackgroundSettings.tsx",
+  ], Preview: AppearancePreview,
     description: "controls.appearance.description",
     options: "controls.appearance.options",
     code: '<AppearanceSettingsView themePreference={preference} onChangeTheme={setTheme} localPrefs={preferences} onChangeLocalPrefs={setPreferences} />' },

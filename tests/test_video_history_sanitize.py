@@ -5,21 +5,12 @@ every later request; what the video showed already lives in the reply that
 answered it, so the path is all that needs to survive.
 """
 
-from types import SimpleNamespace
-
-from nanobot.agent.loop import AgentLoop
+from nanobot.session.turn_persistence import redact_inline_videos, redact_persisted_tool_images
 from nanobot.utils.helpers import image_placeholder_text, video_placeholder_text
 
 
 def _sanitize(content):
-    """Call the sanitizer without building a whole AgentLoop.
-
-    It only touches ``self.max_tool_result_chars``, so a stand-in carrying
-    that one attribute exercises the real code path.
-    """
-    stub = SimpleNamespace(max_tool_result_chars=16_000)
-    stub._redact_inline_videos = AgentLoop._redact_inline_videos
-    return AgentLoop._redact_persisted_tool_images(stub, content)
+    return redact_persisted_tool_images(content)
 
 
 def test_video_placeholder_carries_the_path():
@@ -91,6 +82,6 @@ def test_user_message_video_is_replaced_and_image_kept():
         "_meta": {"path": "/cache/clip.mp4"},
     }
 
-    out = AgentLoop._redact_inline_videos([image, video])
+    out = redact_inline_videos([image, video])
 
     assert out == [image, {"type": "text", "text": "[video: /cache/clip.mp4]"}]

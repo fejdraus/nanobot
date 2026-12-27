@@ -14,8 +14,9 @@ from nanobot.agent.tools.schema import (
     StringSchema,
     tool_parameters_schema,
 )
+from nanobot.bus.delivery import CRON_REPORT_META, is_scheduled_result
 from nanobot.cron.service import CronService
-from nanobot.cron.session_turns import is_bound_cron_job, is_cron_turn
+from nanobot.cron.session_turns import is_bound_cron_job
 from nanobot.cron.types import CronJob, CronJobState, CronSchedule
 
 _CRON_PARAMETERS = tool_parameters_schema(
@@ -25,23 +26,22 @@ _CRON_PARAMETERS = tool_parameters_schema(
     name=StringSchema("Job label; generated from message for add if omitted."),
     message=StringSchema(
         "REQUIRED when action='add': non-empty instruction to execute when the job triggers. "
+        "Each run uses a fresh subagent without chat history. Include all instructions and any notification condition. "
         "The final reply goes to the task's saved chat automatically. "
         "Do not copy the current channel/chat ID or require a message tool call for that reply. "
         "Include other recipients only when the user requests separate sends."
     ),
-    delay_seconds=IntegerSchema(
-        description="One-time timer: fire once after N seconds (e.g. 300 for 5 min). Use for 'remind me in X minutes'",
-        minimum=1,
+    after_seconds=IntegerSchema(
+        description="One-time delay in seconds, e.g. 60 for 'in one minute'. Do not calculate a date.", minimum=1,
     ),
     every_seconds=IntegerSchema(
-        description="Recurring: repeat every N seconds. Use ONLY for 'remind me every X hours'",
-        minimum=1,
+        description="Interval in seconds (for recurring tasks)", minimum=1
     ),
     cron_expr=StringSchema("Cron expression like '0 9 * * *' (for scheduled tasks)"),
     tz=StringSchema(
         "Optional IANA timezone for cron_expr and at (e.g. 'America/Vancouver'). "
         "When omitted, the tool's default timezone applies. Ignored for "
-        "delay_seconds/every_seconds, which are relative to now. "
+        "after_seconds/every_seconds, which are relative to now. "
         "For update, omitting tz retains the existing cron timezone."
     ),
     at=StringSchema(
@@ -56,8 +56,7 @@ _CRON_PARAMETERS = tool_parameters_schema(
     limit=IntegerSchema(description="Maximum runs for action='history'; defaults to 5.", minimum=1, maximum=20),
     required=["action"],
     description=(
-        "add requires a non-empty message and exactly one schedule: "
-        "delay_seconds, every_seconds, cron_expr, or at. "
+        "add requires exactly one schedule: after_seconds, every_seconds, cron_expr, or at. "
         "update changes only supplied fields and requires name, message, or one schedule."
     ),
 )
@@ -65,8 +64,6 @@ _CRON_PARAMETERS = tool_parameters_schema(
 
 @tool_parameters(_CRON_PARAMETERS)
 class CronTool(Tool):
-    """Tool to schedule reminders and recurring tasks."""
-
     def __init__(self, cron_service: CronService, default_timezone: str = "UTC"):
         self._cron = cron_service
         self._default_timezone = default_timezone
@@ -84,7 +81,6 @@ class CronTool(Tool):
 
     @staticmethod
     def _request_route() -> tuple[str, str, str, dict[str, Any]]:
-        """Return routing from the authoritative request snapshot."""
         ctx = current_request_context()
         if ctx is None:
             return "", "", "", {}
@@ -96,7 +92,7 @@ class CronTool(Tool):
 
         try:
             ZoneInfo(tz)
-        except (KeyError, Exception):
+        except (KeyError, ValueError):
             return ToolResult.error(f"Error: unknown timezone '{tz}'")
         return None
 
@@ -138,7 +134,6 @@ class CronTool(Tool):
         action: str,
         name: str | None = None,
         message: str | None = None,
-        delay_seconds: int | None = None,
         every_seconds: int | None = None,
         cron_expr: str | None = None,
         tz: str | None = None,
@@ -146,19 +141,19 @@ class CronTool(Tool):
         job_id: str | None = None,
         include_disabled: bool = False,
         limit: int = 5,
-        deliver: bool = True,
+        after_seconds: int | None = None,
     ) -> str:
         if action == "add":
             request = current_request_context()
-            if request is not None and is_cron_turn(request.metadata):
+            if request is not None and (request.metadata.get(CRON_REPORT_META) or is_scheduled_result(request.metadata)):
                 return ToolResult.error("Error: cannot schedule new jobs from within a cron job execution")
-            return self._add_job(name, message or "", delay_seconds, every_seconds, cron_expr, tz, at)
+            return self._add_job(name, message or "", every_seconds, cron_expr, tz, at, after_seconds)
         elif action == "list":
             return self._list_jobs(include_disabled=include_disabled)
         elif action == "remove":
             return self._remove_job(job_id)
         elif action == "update":
-            return self._update_job(job_id, name, message, delay_seconds, every_seconds, cron_expr, tz, at)
+            return self._update_job(job_id, name, message, every_seconds, cron_expr, tz, at, after_seconds)
         elif action in {"enable", "disable"}:
             return self._set_job_enabled(job_id, enabled=action == "enable")
         elif action == "history":
@@ -169,11 +164,11 @@ class CronTool(Tool):
         self,
         name: str | None,
         message: str,
-        delay_seconds: int | None,
         every_seconds: int | None,
         cron_expr: str | None,
         tz: str | None,
         at: str | None,
+        after_seconds: int | None = None,
     ) -> str:
         if not message:
             return ToolResult.error(
@@ -182,13 +177,11 @@ class CronTool(Tool):
                 "(e.g. the reminder text). Retry including message=\"...\"."
             )
         session_key, origin_channel, origin_chat_id, origin_metadata = self._request_route()
-        if not session_key:
-            return ToolResult.error("Error: scheduled cron jobs must be created from a chat session")
-        if not origin_channel or not origin_chat_id:
+        if not session_key or not origin_channel or not origin_chat_id:
             return ToolResult.error("Error: scheduled cron jobs must be created from a chat session")
         if cron_expr and not tz:
             tz = self._default_timezone
-        schedule = self._parse_schedule(delay_seconds, every_seconds, cron_expr, tz, at)
+        schedule = self._parse_schedule(every_seconds, cron_expr, tz, at, after_seconds)
         if isinstance(schedule, str):
             return schedule
 
@@ -205,11 +198,11 @@ class CronTool(Tool):
         return f"Created job '{job.name}' (id: {job.id})"
 
     def _parse_schedule(
-        self, delay_seconds: int | None, every_seconds: int | None, cron_expr: str | None,
-        tz: str | None, at: str | None,
+        self, every_seconds: int | None, cron_expr: str | None,
+        tz: str | None, at: str | None, after_seconds: int | None,
     ) -> CronSchedule | str:
         if tz and not cron_expr and not at:
-            if delay_seconds is None and every_seconds is None:
+            if after_seconds is None and every_seconds is None:
                 return ToolResult.error("Error: tz can only be used with cron_expr or at")
             tz = None
         if tz:
@@ -217,18 +210,18 @@ class CronTool(Tool):
                 return err
 
         schedule_count = sum(
-            value is not None for value in (delay_seconds, every_seconds, cron_expr, at)
+            value is not None for value in (after_seconds, every_seconds, cron_expr, at)
         )
         if schedule_count != 1:
             return ToolResult.error(
-                "Error: exactly one of delay_seconds, every_seconds, cron_expr, or at is required"
+                "Error: exactly one of after_seconds, every_seconds, cron_expr, or at is required"
             )
 
-        if delay_seconds is not None:
-            if delay_seconds <= 0:
-                return ToolResult.error("Error: delay_seconds must be a positive integer")
-            schedule = CronSchedule(kind="at", at_ms=int((time.time() + delay_seconds) * 1000))
-        elif every_seconds is not None:
+        if after_seconds is not None:
+            if after_seconds <= 0:
+                return ToolResult.error("Error: after_seconds must be a positive integer")
+            return CronSchedule(kind="at", at_ms=int(time.time() * 1000) + after_seconds * 1000)
+        if every_seconds is not None:
             if every_seconds <= 0:
                 return ToolResult.error("Error: every_seconds must be a positive integer")
             schedule = CronSchedule(kind="every", every_ms=every_seconds * 1000)
@@ -250,21 +243,23 @@ class CronTool(Tool):
             if at_ms <= int(time.time() * 1000):
                 return ToolResult.error(
                     f"Error: one-time job time '{at}' is not in the future. "
-                    "Retry with a future ISO datetime computed from the current time."
+                    f"Current time: {datetime.now(dt.tzinfo).isoformat(timespec='seconds')}. "
+                    "Use after_seconds for a one-time delay."
                 )
             schedule = CronSchedule(kind="at", at_ms=at_ms)
         else:
-            return ToolResult.error("Error: either delay_seconds, every_seconds, cron_expr, or at is required")
+            return ToolResult.error("Error: the schedule must not be empty")
 
         return schedule
 
     def _update_job(
-        self, job_id: str | None, name: str | None, message: str | None, delay_seconds: int | None,
+        self, job_id: str | None, name: str | None, message: str | None,
         every_seconds: int | None, cron_expr: str | None, tz: str | None, at: str | None,
+        after_seconds: int | None,
     ) -> str:
         if not job_id:
             return ToolResult.error("Error: job_id is required for update")
-        if all(value is None for value in (name, message, delay_seconds, every_seconds, cron_expr, tz, at)):
+        if all(value is None for value in (name, message, every_seconds, cron_expr, tz, at, after_seconds)):
             return ToolResult.error("Error: update requires at least one changed field")
         for field, value in (("name", name), ("message", message)):
             if value is not None and not value.strip():
@@ -273,14 +268,16 @@ class CronTool(Tool):
         if job is None:
             return ToolResult.error(f"Error: job {job_id} not found")
         schedule = None
-        if any(value is not None for value in (delay_seconds, every_seconds, cron_expr, tz, at)):
+        if any(value is not None for value in (after_seconds, every_seconds, cron_expr, tz, at)):
             if cron_expr and not tz:
                 tz = job.schedule.tz if job.schedule.kind == "cron" else self._default_timezone
-            schedule = self._parse_schedule(delay_seconds, every_seconds, cron_expr, tz, at)
+            schedule = self._parse_schedule(every_seconds, cron_expr, tz, at, after_seconds)
             if isinstance(schedule, str):
                 return schedule
         try:
-            result = self._cron.update_job(job_id, name=name, message=message, schedule=schedule)
+            result = self._cron.update_job(
+                job_id, name=name, message=message, schedule=schedule,
+            )
         except ValueError as exc:
             return ToolResult.error(f"Error: {exc}")
         if result == "protected":

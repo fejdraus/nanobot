@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, type RefObject } from "react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { PlusLargeIcon } from "@/icons";
 import { useTranslation } from "react-i18next";
+import { Scrollbar } from "@/components/ui/scrollbar";
 import { ProviderIcon } from "@/components/settings/shared/ProviderIcon";
 import { MOTION_EASE } from "@/components/ui/motion-presets";
 import { AnimatedPresencePanel, useMotionAllowed } from "@/components/ui/motion-primitives";
@@ -47,40 +48,43 @@ export function ProviderSearchList({ providers, showBrandLogos, query, onQueryCh
     if (!mobile) inputRef.current?.focus({ preventScroll: true });
   }, [mobile]);
   const search = useSettledSearch(query);
-  const filtered = useMemo(() => {
-    const normalizedQuery = normalizeProviderSearchText(search.query);
-    return providers.filter((choice) => (choice.variants ?? [choice]).some((provider) => normalizeProviderSearchText(
-      `${provider.name} ${provider.label} ${providerSearchAlias(provider.name)}
-      ${provider.endpoint_presets?.choices.map((choice) => choice.plan).join(" ") ?? ""}`,
-    ).includes(normalizedQuery)));
+  const { groups, values } = useMemo(() => {
+    const needle = normalizeProviderSearchText(search.query);
+    const matches = ({ name, label, endpoint_presets }: ProviderChoice) => {
+      const plans = endpoint_presets?.choices.map(choice => choice.plan).join(" ") ?? "";
+      return normalizeProviderSearchText(`${name} ${label} ${providerSearchAlias(name)} ${plans}`).includes(needle);
+    };
+    const buckets = new Map(PROVIDER_GROUPS.map(({ id }) => [id, new Array<ProviderChoice>()]));
+    for (const choice of providers) {
+      if (!(choice.variants ?? [choice]).some(matches)) continue;
+      const group = choice.auth_type === "oauth" ? "oauth" : choice.model_catalog === "local" ? "local"
+        : choice.is_inference_platform ? "platform" : "vendor";
+      buckets.get(group)!.push(choice);
+    }
+    const groups = PROVIDER_GROUPS.map(group => ({
+      ...group,
+      providers: buckets.get(group.id)!.sort((a, b) => providerDisplayRank(a.name) - providerDisplayRank(b.name)),
+    })).filter(group => group.providers.length);
+    return { groups, values: groups.flatMap(group => group.providers.map(provider => provider.name)) };
   }, [providers, search.query]);
-  const groups = useMemo(() => PROVIDER_GROUPS.map((group) => ({
-    ...group,
-    providers: sortProvidersForDisplay(
-      filtered.filter((provider) => providerGroup(provider) === group.id),
-    ),
-  })).filter((group) => group.providers.length > 0), [filtered]);
-  const values = useMemo(
-    () => groups.flatMap((group) => group.providers.map((provider) => provider.name)),
-    [groups],
-  );
   const { inputProps, listProps, getOptionProps } = useComboboxNavigation({
     open: true, values, selectedValue, onSelect, onClose,
   });
   const searchLabel = t("settings.providers.searchPlaceholder", { defaultValue: "Search providers" });
   return <>
-    <div className="mb-3 shrink-0 overflow-y-auto px-5 scrollbar-thin scrollbar-track-transparent">
+    <div className="mb-3 shrink-0 px-5">
       <IconSearchField {...inputProps} {...search.inputProps} inputRef={inputRef} value={query} onChange={(event) => onQueryChange(event.target.value)}
         onClear={() => { onQueryChange(""); inputRef.current?.focus(); }}
         placeholder={searchLabel}
         className="rounded-xl border-transparent bg-muted/60" />
     </div>
-    <SearchSummary query={search.query} pending={search.pending} count={filtered.length} />
+    <SearchSummary query={search.query} pending={search.pending} count={values.length} />
     <div {...listProps} aria-label={searchLabel} ref={listRef} onScroll={(event) => onScroll?.(event.currentTarget.scrollTop)}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-3 scrollbar-thin scrollbar-track-transparent">
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-3">
+      <Scrollbar compact />
       <div className="space-y-4">
         {groups.map((group) => (
-          <motion.div
+          <m.div
             key={group.id}
             role="group"
             aria-labelledby={`${groupId}-${group.id}`}
@@ -99,16 +103,16 @@ export function ProviderSearchList({ providers, showBrandLogos, query, onQueryCh
                 <TruncatedLabelsHint><span className="min-w-0 flex-1 truncate"><SearchMark text={provider.label} query={search.query} /></span></TruncatedLabelsHint>
               </ComboboxOption>)}
             </div>
-          </motion.div>
+          </m.div>
         ))}
       </div>
-      <AnimatedPresencePanel open={filtered.length === 0}>
+      <AnimatedPresencePanel open={values.length === 0}>
         <p className="px-3 py-12 text-center text-sm text-muted-foreground">
           {t("settings.providers.noMatches", { defaultValue: "No matching providers" })}
         </p>
       </AnimatedPresencePanel>
     </div>
-    <div className="shrink-0 overflow-y-auto border-t border-border/50 px-5 py-3 scrollbar-thin scrollbar-track-transparent">
+    <div className="shrink-0 border-t border-border/50 px-5 py-3">
       <button type="button" onClick={onCustom}
         className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm settings-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <PlusLargeIcon className="h-6 w-6 shrink-0 p-0.5 text-muted-foreground" aria-hidden />
@@ -117,19 +121,3 @@ export function ProviderSearchList({ providers, showBrandLogos, query, onQueryCh
     </div>
   </>;
 }
-
-function providerGroup(provider: SettingsPayload["providers"][number]): typeof PROVIDER_GROUPS[number]["id"] {
-  if (provider.auth_type === "oauth") return "oauth";
-  if (provider.model_catalog === "local") return "local";
-  return provider.is_inference_platform ? "platform" : "vendor";
-}
-
-function sortProvidersForDisplay(
-  providers: SettingsPayload["providers"],
-): SettingsPayload["providers"] {
-  return [...providers].sort(
-    (left, right) => providerDisplayRank(left.name) - providerDisplayRank(right.name),
-  );
-}
-
-

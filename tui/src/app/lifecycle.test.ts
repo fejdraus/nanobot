@@ -27,7 +27,6 @@ describe("NanobotTui lifecycle", () => {
   }
 
   test("reconciles reconnect state, handles /stop while active or idle, and formats user-safe connection statuses", async () => {
-    // Reconciles active state from attach hydration after reconnect
     {
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
       const app = mount(s)
@@ -54,7 +53,6 @@ describe("NanobotTui lifecycle", () => {
       expect(state()).toBe(false)
     }
 
-    // Returns to ready after /stop without a chat reply, even when already idle
     {
       const s = await createRenderer({ width: 80, height: 24, screenMode: "alternate-screen" })
       const sent: string[] = []
@@ -79,7 +77,6 @@ describe("NanobotTui lifecycle", () => {
       expect(sent).toEqual(["/stop", "/stop"])
     }
 
-    // Shows actionable connection states without implementation details
     {
       const s = await createRenderer({ width: 100, height: 20, screenMode: "alternate-screen" })
       const app = mount(s)
@@ -112,7 +109,6 @@ describe("NanobotTui lifecycle", () => {
 
       ui.handleStatus("error", "gateway sent an invalid event")
       expect(ui.status.plainText).toBe("Getting ready…")
-      expect(ui.status.plainText).not.toContain("Unable")
 
       ui.handleStatus("reconnecting", "connection closed", {
         endpoint: "127.0.0.1:8769",
@@ -136,7 +132,6 @@ describe("NanobotTui lifecycle", () => {
         health: "degraded",
       })
       expect(ui.status.plainText).toBe("Still getting ready…")
-      expect(ui.status.plainText).not.toContain("Unable")
 
       ui.handleStatus("unavailable", "connection refused", {
         endpoint: "127.0.0.1:8769",
@@ -145,7 +140,6 @@ describe("NanobotTui lifecycle", () => {
         health: "unreachable",
       })
       expect(ui.status.plainText).toBe("Nanobot is taking longer to respond…")
-      expect(ui.status.plainText).not.toContain("Unable")
 
       ui.handleStatus("error", "gateway bootstrap failed: HTTP 401", {
         endpoint: "127.0.0.1:8769",
@@ -161,7 +155,6 @@ describe("NanobotTui lifecycle", () => {
   })
 
   test("renders compaction lifecycles in place, preserves order/pagination/theming/reset, and deduplicates across hydration", async () => {
-    // Updates idle compaction in place to succeeded and cancelled
     for (const [phase, copy] of [
       ["succeeded", "Context compacted."],
       ["cancelled", "Context compaction cancelled."],
@@ -193,7 +186,6 @@ describe("NanobotTui lifecycle", () => {
       expect(ui.composer.plainText).toBe("unfinished draft")
     }
 
-    // Keeps compaction separate from progress and streamed answers
     {
       const s = await createRenderer({ width: 80, height: 30, screenMode: "alternate-screen" })
       const app = mount(s)
@@ -215,7 +207,6 @@ describe("NanobotTui lifecycle", () => {
       expect(occurrences(frame, "Context compacted.")).toBe(1)
     }
 
-    // Preserves compaction rows through pagination, theming, and session reset
     {
       const s = await createRenderer({ width: 80, height: 28, screenMode: "alternate-screen" })
       const app = mount(s)
@@ -259,7 +250,6 @@ describe("NanobotTui lifecycle", () => {
       expect(s.captureCharFrame()).not.toContain("Context compacted.")
     }
 
-    // Deduplicates compaction history against events queued during hydration
     {
       const s = await createRenderer({ width: 80, height: 22, screenMode: "alternate-screen" })
       const original = globalThis.fetch
@@ -295,7 +285,6 @@ describe("NanobotTui lifecycle", () => {
   })
 
   test("replays events after hydration, blocks submit during reconnect, and preserves drafts before attach", async () => {
-    // Replays events after asynchronous history hydration
     {
       const s = await createRenderer({ width: 80, height: 22, screenMode: "alternate-screen" })
       const original = globalThis.fetch
@@ -333,7 +322,6 @@ describe("NanobotTui lifecycle", () => {
       }
     }
 
-    // Blocks submission until reconnect history is hydrated
     {
       const sent: string[] = []
       const s = await createRenderer({ width: 80, height: 22, screenMode: "alternate-screen" })
@@ -398,7 +386,6 @@ describe("NanobotTui lifecycle", () => {
       }
     }
 
-    // Preserves drafts while a reconnected socket waits to attach
     {
       const sent: string[] = []
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
@@ -445,7 +432,6 @@ describe("NanobotTui lifecycle", () => {
   })
 
   test("stops renderer and transport cleanly via stop(), Ctrl+C, exit, and /exit", async () => {
-    // stop() destroys renderer and transport together idempotently
     {
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
       let closed = false
@@ -474,7 +460,6 @@ describe("NanobotTui lifecycle", () => {
       expect(exited).toEqual(["chat"])
     }
 
-    // Ctrl+C exits after input dispatch completes on an idle empty composer
     {
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
       let closed = false
@@ -495,7 +480,6 @@ describe("NanobotTui lifecycle", () => {
       expect(s.renderer.isDestroyed).toBe(true)
     }
 
-    // Accepts exit command before gateway connection is ready
     {
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
       let closed = false
@@ -516,7 +500,6 @@ describe("NanobotTui lifecycle", () => {
       expect(s.renderer.isDestroyed).toBe(true)
     }
 
-    // Discovers and runs the local /exit command
     {
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
       const sent: string[] = []
@@ -549,7 +532,6 @@ describe("NanobotTui lifecycle", () => {
   })
 
   test("detaches cleanly with or without an assigned chat ID", async () => {
-    // Detaches with an assigned chat ID without sending or firing onExit
     {
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
       const sent: string[] = []
@@ -587,7 +569,6 @@ describe("NanobotTui lifecycle", () => {
       expect(s.renderer.isDestroyed).toBe(true)
     }
 
-    // Detaches before gateway assigns a chat ID
     {
       const s = await createRenderer({ width: 72, height: 20, screenMode: "alternate-screen" })
       let detached = false

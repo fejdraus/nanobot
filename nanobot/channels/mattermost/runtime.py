@@ -63,7 +63,6 @@ class MattermostConfig(Base):
     @model_validator(mode="before")
     @classmethod
     def _inherit_thread_policy(cls, data: Any) -> Any:
-        """Preserve the existing group policy unless a thread override is set."""
         if not isinstance(data, dict):
             return data
         raw = cast(dict[str, Any], data)
@@ -86,8 +85,6 @@ def _server_url_to_ws_url(server_url: str) -> str:
 
 
 class MattermostChannel(BaseChannel):
-    """Mattermost channel using WebSocket + REST API."""
-
     name = "mattermost"
     display_name = "Mattermost"
 
@@ -140,7 +137,7 @@ class MattermostChannel(BaseChannel):
         except Exception as e:
             self.logger.error("Failed to identify bot user: {}", e)
             await self._cleanup_http()
-            return
+            raise
 
         self._running = True
         self._ws_task = asyncio.create_task(self._ws_listen_loop())

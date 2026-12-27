@@ -1,15 +1,14 @@
 @layer components {
-  /* Depth belongs to the enclosing surface. Controls use progressively stronger fills. */
   :root {
-    --control-fill: hsl(var(--foreground) / 0.038);
-    --control-hover-fill: hsl(var(--foreground) / 0.065);
-    --control-active-fill: hsl(var(--foreground) / 0.085);
+    --control-fill: hsl(var(--foreground) / 0.052);
+    --control-hover-fill: hsl(var(--foreground) / 0.08);
+    --control-active-fill: hsl(var(--foreground) / 0.105);
   }
 
   .dark {
-    --control-fill: hsl(var(--foreground) / 0.055);
-    --control-hover-fill: hsl(var(--foreground) / 0.085);
-    --control-active-fill: hsl(var(--foreground) / 0.105);
+    --control-fill: hsl(var(--foreground) / 0.068);
+    --control-hover-fill: hsl(var(--foreground) / 0.098);
+    --control-active-fill: hsl(var(--foreground) / 0.125);
   }
 
   .glass-control {
@@ -20,11 +19,11 @@
   .glass-field:focus-visible {
     outline: none;
     background-color: var(--control-active-fill);
-    --tw-ring-color: hsl(var(--ring) / 0.65);
+    --tw-ring-color: hsl(var(--ring) / 0.8);
   }
 
   :where(:root:not([data-focus-modality="pointer"])) .glass-field:focus-visible {
-    @apply ring-1 ring-inset;
+    @apply ring-2 ring-inset;
   }
 
   @media (prefers-contrast: more) {
@@ -32,6 +31,10 @@
   }
 
   @media (hover: hover) {
+    .hover-action:enabled:hover .hover-chevron {
+      opacity: 1;
+    }
+
     :where(.quiet-control, .icon-action, .glass-item, .settings-hover):hover:not(
       :where(:disabled, [aria-disabled="true"], [data-disabled], .liquid-glass-capsule)
     ) {
@@ -78,9 +81,11 @@
     padding-inline: 1rem 0.75rem;
   }
 
-  .icon-action[aria-pressed="true"],
-  .icon-action[data-state="open"],
-  .icon-action[aria-current="page"] {
+  :where(.glass-item, .control-layout) > svg:first-child {
+    translate: 0 -0.5px;
+  }
+
+  .icon-action:is([aria-pressed="true"], [data-state="open"], [aria-current="page"]) {
     color: hsl(var(--foreground));
   }
 
@@ -95,9 +100,7 @@
     }
   }
 
-  .icon-action[aria-pressed="true"]::after,
-  .icon-action[data-state="open"]::after,
-  .icon-action[aria-current="page"]::after {
+  .icon-action:is([aria-pressed="true"], [data-state="open"], [aria-current="page"])::after {
     content: "";
     position: absolute;
     bottom: 2px;
@@ -110,23 +113,17 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .icon-action[aria-pressed="true"]::after,
-    .icon-action[data-state="open"]::after,
-    .icon-action[aria-current="page"]::after {
+    .icon-action:is([aria-pressed="true"], [data-state="open"], [aria-current="page"])::after {
       transform-origin: center;
       animation: icon-action-indicator-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
     .icon-action {
-      transition:
-        color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-        background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-        border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-        opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
-        scale 150ms cubic-bezier(0.22, 1, 0.36, 1);
+      transition: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+      transition-property: color, background-color, border-color, opacity, scale;
     }
 
-    .icon-action:not(:disabled):active {
+    .icon-action:not(:disabled, [aria-haspopup="menu"]):active {
       scale: 0.94;
     }
   }
@@ -136,15 +133,32 @@
     transform-origin: center;
   }
 
+  @media (pointer: coarse) {
+    :where(.icon-action:not(.thread-composer-round-action)) {
+      position: relative;
+    }
+
+    .segmented-control > button::before,
+    .icon-action:not(.thread-composer-round-action)::before {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      height: max(100%, 2.75rem);
+      transform: translate(-50%, -50%);
+    }
+
+    .icon-action:not(.thread-composer-round-action)::before {
+      width: max(100%, 2.75rem);
+    }
+  }
+
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    /* Shared smooth spring transition for bespoke nanobot icon parts (stateful icons like ThemeToggleIcon own their transitions) */
     .icon-action svg[data-icon]:not(.theme-toggle-icon),
-    .icon-action svg[data-icon]:not(.theme-toggle-icon) > path,
-    .icon-action svg[data-icon]:not(.theme-toggle-icon) > circle {
+    .icon-action svg[data-icon]:not(.theme-toggle-icon) > :is(path, circle) {
       transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
-    /* Settings gear: 6-tooth outer ring rotates smoothly around locked circular hub */
     .icon-action [data-product-icon="settings"] > path {
       transform-box: view-box;
       transform-origin: center;
@@ -155,7 +169,6 @@
       transform: rotate(90deg);
     }
 
-    /* Compose: pen lifts and tilts cleanly while squircle pad stays grounded */
     .icon-action [data-icon="compose"] > path:nth-of-type(2) {
       transform-box: view-box;
       transform-origin: 7px 9px;
@@ -164,12 +177,10 @@
       transform: translate(0.45px, -0.45px) rotate(-6deg);
     }
 
-    /* Search: subtle optical zoom & tilt */
     .icon-action:not(:disabled):hover [data-icon="search"] {
       transform: scale(1.06) rotate(-7deg);
     }
 
-    /* Apps: 4 squircle tiles gently breathe apart diagonally */
     .icon-action:not(:disabled):hover [data-icon="apps"] > path:nth-of-type(1) {
       transform: translate(-0.35px, -0.35px);
     }
@@ -183,42 +194,31 @@
       transform: translate(0.35px, 0.35px);
     }
 
-    /* Automations clock: hands sweep clockwise while squircle frame stays fixed */
     .icon-action [data-icon="automations"] > path:nth-of-type(2) {
       transform-box: view-box;
       transform-origin: 8px 8.25px;
     }
-    .icon-action:not(:disabled):hover [data-icon="automations"] > path:nth-of-type(2) {
-      transform: rotate(35deg);
-    }
-
-    /* Session schedule calendar-clock: badge clock hand ticks forward */
     .icon-action [data-icon="calendar-clock"] > path:last-of-type {
       transform-box: view-box;
       transform-origin: 11px 10.85px;
     }
+    .icon-action:not(:disabled):hover [data-icon="automations"] > path:nth-of-type(2),
     .icon-action:not(:disabled):hover [data-icon="calendar-clock"] > path:last-of-type {
       transform: rotate(35deg);
     }
 
-    /* Laptop host: screen lifts subtly above grounded base bar */
     .icon-action:not(:disabled):hover [data-icon="laptop"] > path:first-of-type {
       transform: translateY(-0.55px);
     }
 
-    /* Plus / Close: crisp 90-degree mechanical turn */
-    .icon-action:not(:disabled):hover [data-icon="plus"],
-    .icon-action:not(:disabled):hover [data-icon="x"] {
+    .icon-action:not(:disabled):hover :is([data-icon="plus"], [data-icon="x"]) {
       transform: rotate(90deg);
     }
 
-    /* Archive / Restore: lid lifts gently */
-    .icon-action:not(:disabled):hover [data-icon="archive"] > path:first-of-type,
-    .icon-action:not(:disabled):hover [data-icon="archive-restore"] > path:first-of-type {
+    .icon-action:not(:disabled):hover :is([data-icon="archive"], [data-icon="archive-restore"]) > path:first-of-type {
       transform: translateY(-0.65px);
     }
 
-    /* Trash: lid tilts open */
     .icon-action [data-icon="trash"] > path:first-of-type {
       transform-box: view-box;
       transform-origin: 3.5px 4.5px;
@@ -227,18 +227,13 @@
       transform: rotate(-10deg) translateY(-0.35px);
     }
 
-    /* Refresh / Rotate / Restart: directional spin preview */
-    .icon-action:not(:disabled):hover [data-icon="refresh"],
-    .icon-action:not(:disabled):hover [data-icon="rotate-cw"],
-    .icon-action:not(:disabled):hover [data-icon="restart"] {
+    .icon-action:not(:disabled):hover :is([data-icon="refresh"], [data-icon="rotate-cw"], [data-icon="restart"]) {
       transform: rotate(45deg);
     }
-    .icon-action:not(:disabled):hover [data-icon="rotate-ccw"],
-    .icon-action:not(:disabled):hover [data-icon="history"] {
+    .icon-action:not(:disabled):hover :is([data-icon="rotate-ccw"], [data-icon="history"]) {
       transform: rotate(-35deg);
     }
 
-    /* Download / Update: arrow dips / lifts cleanly inside stationary tray */
     .icon-action:not(:disabled):hover [data-icon="download"] > path:first-of-type {
       transform: translateY(0.75px);
     }
@@ -246,29 +241,23 @@
       transform: translateY(-0.75px);
     }
 
-    /* External link / Arrow up-right: diagonal cue */
     .icon-action:not(:disabled):hover [data-icon="external-link"] > path:nth-of-type(2),
     .icon-action:not(:disabled):hover [data-icon="arrow-up-right"] {
       transform: translate(0.5px, -0.5px);
     }
 
-    /* Copy: front sheet nudges cleanly */
     .icon-action:not(:disabled):hover [data-icon="copy"] > path:first-of-type {
       transform: translate(0.45px, 0.45px);
     }
 
-    /* Bell: subtle chime tilt */
-    .icon-action [data-icon="bell"],
-    .icon-action [data-icon="bell-ring"] {
+    .icon-action :is([data-icon="bell"], [data-icon="bell-ring"]) {
       transform-box: view-box;
       transform-origin: 8px 2.5px;
     }
-    .icon-action:not(:disabled):hover [data-icon="bell"],
-    .icon-action:not(:disabled):hover [data-icon="bell-ring"] {
+    .icon-action:not(:disabled):hover :is([data-icon="bell"], [data-icon="bell-ring"]) {
       transform: rotate(-10deg);
     }
 
-    /* Pin / Edit: subtle active angle */
     .icon-action:not(:disabled):hover [data-icon="pin"] {
       transform: rotate(-10deg) translateY(-0.35px);
     }
@@ -276,38 +265,24 @@
       transform: rotate(-8deg) translate(0.25px, -0.25px);
     }
 
-    /* Directional arrows & chevrons */
-    .icon-action:not(:disabled):hover [data-icon="arrow-left"],
-    .icon-action:not(:disabled):hover [data-icon="chevron-left"] {
+    .icon-action:not(:disabled):hover :is([data-icon="arrow-left"], [data-icon="chevron-left"]) {
       transform: translateX(-0.75px);
     }
-    .icon-action:not(:disabled):hover [data-icon="arrow-right"],
-    .icon-action:not(:disabled):hover [data-icon="chevron-right"] {
+    .icon-action:not(:disabled):hover :is([data-icon="arrow-right"], [data-icon="chevron-right"]) {
       transform: translateX(0.75px);
     }
-    .icon-action:not(:disabled):hover [data-icon="arrow-up"],
     .icon-action:not(:disabled):hover [data-icon="chevron-up"] {
       transform: translateY(-0.75px);
     }
-    .icon-action:not(:disabled):hover [data-icon="arrow-down"],
-    .icon-action:not(:disabled):hover [data-icon="chevron-down"] {
+    .icon-action:not(:disabled):hover :is([data-icon="arrow-down"], [data-icon="chevron-down"]) {
       transform: translateY(0.75px);
     }
 
-    /* Fallback subtle lift for other icon-action buttons without a specialized motion */
-    .icon-action:not(:disabled):hover [data-icon="more-horizontal"],
-    .icon-action:not(:disabled):hover [data-icon="panel-left"],
-    .icon-action:not(:disabled):hover [data-icon="panel-right-close"],
-    .icon-action:not(:disabled):hover [data-icon="panels-top-left"],
-    .icon-action:not(:disabled):hover [data-icon="columns"],
-    .icon-action:not(:disabled):hover [data-icon="rows"],
-    .icon-action:not(:disabled):hover [data-icon="grid-2x2"],
-    .icon-action:not(:disabled):hover [data-icon="maximize"],
-    .icon-action:not(:disabled):hover [data-icon="minimize"],
-    .icon-action:not(:disabled):hover [data-icon="temporary-chat"],
-    .icon-action:not(:disabled):hover [data-icon="attach"],
-    .icon-action:not(:disabled):hover [data-icon="voice"],
-    .icon-action:not(:disabled):hover [data-icon="prompt-navigation"] {
+    .icon-action:not(:disabled):hover :is(
+      [data-icon="more-horizontal"], [data-icon="panel-left"], [data-icon="panel-right-close"], [data-icon="panels-top-left"],
+      [data-icon="columns"], [data-icon="rows"], [data-icon="grid-2x2"], [data-icon="maximize"], [data-icon="minimize"],
+      [data-icon="temporary-chat"], [data-icon="attach"], [data-icon="voice"], [data-icon="prompt-navigation"]
+    ) {
       transform: scale(1.07);
     }
   }

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, Mapping, Sequence
 
 from nanobot.agent.memory import MemoryStore
 from nanobot.agent.skills import SkillsLoader
@@ -23,7 +23,7 @@ from nanobot.security.workspace_access import WorkspaceScopeResolver
 from nanobot.session.image_attachments import image_source_block
 from nanobot.session.manager import Session
 from nanobot.session.summary import RecoveredToolBatch, SessionSummary, is_empty_summary
-from nanobot.utils.helpers import detect_image_mime, load_bundled_template, message_content_blocks
+from nanobot.utils.helpers import detect_image_mime, load_bundled_template
 from nanobot.utils.prompt_templates import render_template
 
 # MiniMax rejects a base64 video data URL over 50 MB (the Files API route allows
@@ -33,7 +33,6 @@ _MAX_INLINE_VIDEO_BYTES = 50 * 1024 * 1024
 
 
 def session_extra(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Return persisted kwargs for turn-attached capabilities."""
     return (
         cli_app_utils.session_extra(metadata)
         | mcp_tools.session_extra(metadata)
@@ -43,8 +42,6 @@ def session_extra(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class PersistedPromptContextResolver:
-    """Restore prompt routing context when no inbound message is available."""
-
     workspace_scopes: WorkspaceScopeResolver
 
     def __call__(self, session: Session) -> tuple[str | None, Path]:
@@ -59,8 +56,6 @@ class PersistedPromptContextResolver:
 
 @dataclass(frozen=True, slots=True)
 class TranscriptInput:
-    """Raw turn inputs from which ``ContextBuilder`` assembles a transcript."""
-
     history: list[dict[str, Any]]
     current_message: str | None
     media: Sequence[str] | None = None
@@ -74,13 +69,10 @@ class TranscriptInput:
 
     @property
     def message_count(self) -> int:
-        """Number of boundary-preserving messages in the assembled transcript."""
         return 1 + len(self.history) + (self.current_message is not None)
 
 
 class ContextBuilder:
-    """Builds the context (system prompt + messages) for the agent."""
-
     _SKIPPABLE_DEFAULTS = {"AGENTS.md", "USER.md"}
     _MEMORY_SKILLS = frozenset({"memory"})
 
@@ -95,7 +87,6 @@ class ContextBuilder:
         self.skills = SkillsLoader(workspace, disabled_skills=set(disabled_skills) if disabled_skills else None)
 
     def prompt_scope(self, workspace: Path) -> AbstractContextManager[None]:
-        """Bind the effective project across prompt fragments for this turn."""
         return self.skills.snapshot(workspace)
 
     def private_memory_paths(self) -> tuple[Path, ...]:
@@ -114,7 +105,6 @@ class ContextBuilder:
         has_cron: bool = True,
         mcp_servers: tuple[MCPServerInfo, ...] = (),
     ) -> str:
-        """Build the system prompt from identity, bootstrap files, memory, and skills."""
         root = workspace or self.skills.project_workspace
         parts = [self._get_identity(channel=channel, workspace=root, include_memory=include_memory)]
 
@@ -182,17 +172,6 @@ class ContextBuilder:
             reply_format=self._reply_format_for(channel) if channel and self._reply_format_for else "",
         )
 
-    @staticmethod
-    def _merge_message_content(left: Any, right: Any) -> str | list[dict[str, Any]]:
-        if isinstance(left, str) and isinstance(right, str):
-            if not left:
-                return right
-            if not right:
-                return left
-            return f"{left}\n\n{right}"
-
-        return message_content_blocks(left) + message_content_blocks(right)
-
     def _load_bootstrap_files(self, workspace: Path | None = None, *, include_memory: bool = True) -> str:
         parts: list[str] = []
         sources = [("AGENTS.md", workspace or self.workspace)]
@@ -223,58 +202,10 @@ class ContextBuilder:
 
     @staticmethod
     def _is_template_content(content: str, template_path: str) -> bool:
-        """Check if *content* is identical to the bundled template (user hasn't customized it)."""
         tpl = load_bundled_template(template_path)
         if tpl is not None:
             return content.strip() == tpl.strip()
         return False
-
-    def build_messages(
-        self,
-        history: list[dict[str, Any]],
-        current_message: str | None,
-        *,
-        media: list[str] | None = None,
-        channel: str | None = None,
-        current_role: str = "user",
-        session_summary: SessionSummary | None = None,
-        runtime_context_blocks: Sequence[RuntimeContextBlock] | None = None,
-        workspace: Path | None = None,
-        include_memory: bool = True,
-        has_cron: bool = True,
-    ) -> list[dict[str, Any]]:
-        """Compatibility wrapper for callers that need merged adjacent roles."""
-        messages = self.build_transcript(
-            TranscriptInput(
-                history=history,
-                current_message=current_message,
-                media=media,
-                current_role=current_role,
-                session_summary=session_summary,
-                runtime_context_blocks=runtime_context_blocks,
-            ),
-            channel=channel,
-            workspace=workspace,
-            include_memory=include_memory,
-            has_cron=has_cron,
-        )
-        if current_message is None:
-            return messages
-        current = messages[-1]
-        if len(messages) < 2 or messages[-2].get("role") != current.get("role"):
-            return messages
-
-        merged = dict(messages[-2])
-        merged["content"] = self._merge_message_content(
-            merged.get("content"),
-            current.get("content"),
-        )
-        current_meta = current.get("_meta")
-        if current.get("role") == "user" and isinstance(current_meta, dict):
-            internal_meta = dict(merged.get("_meta") or {})
-            internal_meta.update(cast(dict[str, Any], current_meta))
-            merged["_meta"] = internal_meta
-        return [*messages[:-2], merged]
 
     def build_transcript(
         self,
@@ -286,7 +217,6 @@ class ContextBuilder:
         has_cron: bool = True,
         mcp_servers: tuple[MCPServerInfo, ...] = (),
     ) -> list[dict[str, Any]]:
-        """Build a model transcript while preserving the fresh-turn boundary."""
         root = workspace or self.skills.project_workspace
         with self.prompt_scope(root):
             with system_source_scope():
@@ -345,7 +275,6 @@ class ContextBuilder:
         has_cron: bool = True,
         expand_explicit_skills: bool = True,
     ) -> dict[str, Any]:
-        """Build only the fresh turn message without merging it into history."""
         content = self.build_user_content(
             current_message, image_paths=media, video_fps=video_fps
         )
@@ -373,12 +302,6 @@ class ContextBuilder:
         *,
         video_fps: float | None = None,
     ) -> str | list[dict[str, Any]]:
-        """Build user message content from prefiltered media paths.
-
-        Images become ``image_url`` blocks. Video becomes ``video_url`` — only
-        reachable when the caller already decided the model accepts it, since
-        the routing step drops video paths otherwise.
-        """
         from loguru import logger
 
         media_blocks: list[dict[str, Any]] = []
@@ -431,12 +354,10 @@ class ContextBuilder:
             media_blocks.append({
                 "type": "image_url",
                 "image_url": {"url": f"data:{mime};base64,{b64}"},
-                # A skipped file still occupies its original slot in the message's media list.
                 "_meta": {"media_index": index},
             })
             logger.debug("Image attached to LLM request: {} ({}, {} bytes)", path, mime, len(raw))
 
-        # A borrowed file can disappear after inspection. Never let a later image silently take its number.
         if any(not present for _, present in slots) and any(label in text for label, _ in slots):
             missing = ", ".join(label for label, present in slots if not present)
             remaining = ", ".join(label for label, present in slots if present)
