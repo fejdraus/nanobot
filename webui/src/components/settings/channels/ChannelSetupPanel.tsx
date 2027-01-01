@@ -29,7 +29,7 @@ function requiredFields(setup: ChannelSetupPresentation) {
 }
 
 export function ChannelSetupPanel(props: ChannelPluginPanelProps) {
-  const { feature, showBrandLogos, connectRequestId = 0, actionKey, onAction } = props;
+  const { feature, connectRequestId = 0, actionKey, onAction } = props;
   const { t, i18n } = useTranslation();
   const contribution = channelUiContribution(feature.name, feature.webui);
   const PluginPanel = contribution?.Panel;
@@ -41,7 +41,7 @@ export function ChannelSetupPanel(props: ChannelPluginPanelProps) {
     );
   }
   if (feature.installed && feature.instances !== undefined) {
-    return <ChannelInstancesPanel feature={feature} showBrandLogos={showBrandLogos}
+    return <ChannelInstancesPanel feature={feature}
       onFeaturesUpdate={props.onFeaturesUpdate} onBeforeCloseChange={props.onBeforeCloseChange} />;
   }
 
@@ -49,7 +49,7 @@ export function ChannelSetupPanel(props: ChannelPluginPanelProps) {
   const setup = channelSetup(feature, i18n.resolvedLanguage ?? i18n.language);
   const header = (
     <div className="flex min-w-0 items-center gap-3">
-      <ChannelLogo feature={feature} showBrandLogos={showBrandLogos} />
+      <ChannelLogo feature={feature} />
       <h3 className="text-ui-heading">{displayName}</h3>
     </div>
   );
@@ -101,21 +101,17 @@ export function ChannelSetupPanel(props: ChannelPluginPanelProps) {
           </section>
         )}
         {feature.dependencies?.length ? (
-          <section className="space-y-2">
-            <h4 className="text-[12px] font-medium text-muted-foreground">
-              {t("settings.channels.requiredPackages", "Packages to install")}
-            </h4>
-            <div className="flex flex-wrap gap-1.5">
-              {feature.dependencies.map((pkg) => (
-                <code key={pkg} className="select-text rounded-md border border-border/60 bg-muted/50 px-2 py-0.5 font-mono text-[12px] text-foreground">
-                  {pkg}
-                </code>
-              ))}
-            </div>
-          </section>
+          <details className="text-[12px]">
+            <summary className="cursor-pointer rounded py-2 font-medium text-muted-foreground hover:text-foreground">
+              {t("settings.channels.requiredPackages", "Packages to install")} ({feature.dependencies.length})
+            </summary>
+            <ul dir="ltr" className="space-y-1 rounded-control bg-muted/50 p-3 [overflow-wrap:anywhere]">
+              {feature.dependencies.map(pkg => <li key={pkg}><code className="select-text">{pkg}</code></li>)}
+            </ul>
+          </details>
         ) : null}
         {feature.install_supported ? (
-          <div className="flex justify-end pt-2">
+          <div className="flex justify-end">
             <Button type="button" size="sm" disabled={Boolean(actionKey)}
               onClick={() => onAction("enable", feature.name, { installOnly: true, confirmed: true })}
               className="h-9 rounded-full px-4 text-[13px] font-semibold">

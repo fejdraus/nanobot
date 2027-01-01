@@ -9,6 +9,7 @@ import {
   fireEvent,
   installSettingsViewTestHooks,
   jsonResponse,
+  render,
   renderSettingsView,
   requestMutationMock,
   screen,
@@ -19,6 +20,9 @@ import {
 
 import { linearManifestUrl } from "../../webui/manifest";
 import { getLinearWorkspaceProfile } from "../../webui/api";
+import { LinearConnectFlowView, linearConnectLabels } from "../../webui/LinearConnectFlowView";
+import { channelTranslator } from "@/channel-plugins/i18n";
+import i18n, { loadAllLocaleResources, setAppLanguage } from "@/i18n";
 
 vi.mock("../../webui/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../webui/api")>(),
@@ -103,6 +107,13 @@ describe("Linear channel UI", () => {
     mountSettingsView({ initialSection: "channels" });
     fireEvent.click(await screen.findByRole("button", { name: "View Linear settings" }));
     const createApp = await screen.findByRole("button", { name: "Create Linear app" }, { timeout: 5000 });
+    expect(screen.getByRole("heading", { name: "Linear", level: 3 })).not.toHaveClass("sr-only");
+    const authorize = screen.getByRole("group", { name: "Authorize in Linear" });
+    const connect = within(authorize).getByRole("button", { name: "Connect Linear" });
+    expect(connect).toBeDisabled();
+    expect(authorize).toHaveClass("grid", "[&>button]:rounded-full");
+    expect(connect).toHaveClass("h-9");
+    expect(createApp).toHaveClass("rounded-full", "min-h-9");
     expect(createApp).toBeEnabled();
     fireEvent.click(createApp);
     const prompt = await screen.findByRole("alertdialog", { name: "Public HTTPS URL" });
@@ -953,6 +964,66 @@ describe("Linear channel UI", () => {
     });
     fireEvent.click(within(mcpPrompt).getByRole("button", { name: "Discard draft" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+
+  it("distinguishes expired and failed authorization states from user cancellation", async () => {
+    await loadAllLocaleResources();
+    const baseProps = {
+      busy: false,
+      error: null,
+      onStart: vi.fn(),
+      onCancel: vi.fn(),
+      onPoll: vi.fn(async () => null),
+    };
+    const renderState = (status: "expired" | "failed" | "cancelled", message?: string) => {
+      const tx = channelTranslator(i18n.t.bind(i18n), "linear");
+      const view = render(
+        <LinearConnectFlowView
+          {...baseProps}
+          labels={linearConnectLabels(tx)}
+          connect={{ session_id: "linear-state", status, ...(message ? { message } : {}) }}
+        />,
+      );
+      mountedViews.push(view);
+      return view;
+    };
+
+    try {
+      await act(async () => {
+        await setAppLanguage("en");
+      });
+      renderState("expired");
+      expect(screen.getByRole("status")).toHaveTextContent("This Linear authorization has expired. Start again.");
+      expect(screen.queryByText("Authorization stopped.")).not.toBeInTheDocument();
+
+      resetScenario();
+      renderState("failed");
+      expect(screen.getByRole("status")).toHaveTextContent("Unable to authorize Linear. Try again.");
+      expect(screen.queryByText("Authorization stopped.")).not.toBeInTheDocument();
+
+      resetScenario();
+      renderState("failed", "Linear authorization could not be completed: invalid_grant");
+      expect(screen.getByRole("status")).toHaveTextContent("Linear authorization could not be completed: invalid_grant");
+
+      resetScenario();
+      renderState("cancelled");
+      expect(screen.getByRole("status")).toHaveTextContent("Authorization stopped.");
+
+      resetScenario();
+      await act(async () => {
+        await setAppLanguage("zh-CN");
+      });
+      renderState("expired", "This Linear authorization has expired.");
+      expect(screen.getByRole("status")).toHaveTextContent("此次 Linear 授权已过期，请重新开始。");
+
+      resetScenario();
+      renderState("failed");
+      expect(screen.getByRole("status")).toHaveTextContent("Linear 授权失败，请重试。");
+    } finally {
+      await act(async () => {
+        await setAppLanguage("en");
+      });
+    }
   });
 });
 

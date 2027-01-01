@@ -10,6 +10,7 @@ import stat
 import tempfile
 import time
 import zipfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from urllib.parse import quote, urlparse
@@ -75,20 +76,23 @@ def skills_install_supported() -> bool:
 async def trending_marketplace_skills(
     workspace_path: Path,
     *,
-    limit: int = 8,
     provider: str = _PROVIDER_ALL,
 ) -> dict[str, Any]:
     selected = _valid_provider(provider)
     if selected == _PROVIDER_SKILLHUB:
-        return await _trending_skillhub_skills(workspace_path, limit=limit)
+        return await _trending_skillhub_skills(workspace_path)
     if selected == _PROVIDER_SKILLS_SH:
-        return await _trending_skills_sh_skills(workspace_path, limit=limit)
+        return await _trending_skills_sh_skills(workspace_path)
 
-    results = await asyncio.gather(
-        _trending_skills_sh_skills(workspace_path, limit=limit),
-        _trending_skillhub_skills(workspace_path, limit=limit),
-        return_exceptions=True,
+    combined = await _merge_listings(
+        _trending_skills_sh_skills(workspace_path),
+        _trending_skillhub_skills(workspace_path),
     )
+    return {**combined, "period": "mixed"}
+
+
+async def _merge_listings(*listings: Awaitable[dict[str, Any]]) -> dict[str, Any]:
+    results = await asyncio.gather(*listings, return_exceptions=True)
     payloads = [result for result in results if isinstance(result, dict)]
     if not payloads:
         raise SkillsMarketplaceError(
@@ -102,27 +106,36 @@ async def trending_marketplace_skills(
             for skill in payload.get("skills", [])
             if isinstance(skill, dict)
         ],
-        "period": "mixed",
         "provider": _PROVIDER_ALL,
         "install_supported": any(bool(payload.get("install_supported")) for payload in payloads),
     }
 
 
-async def _trending_skills_sh_skills(
-    workspace_path: Path,
+async def _fetch_listing(
+    make_client: Callable[[], httpx.AsyncClient],
+    url: str,
+    unavailable: str,
     *,
-    limit: int,
+    query: str | None = None,
 ) -> dict[str, Any]:
     try:
-        async with _skills_client() as client:
-            response = await client.get(_TRENDING_URL)
+        async with make_client() as client:
+            if query is None:
+                response = await client.get(url)
+            else:
+                response = await client.get(url, params={"q": query, "limit": 20})
             response.raise_for_status()
-            payload = _response_json_object(response) or {}
+            return _response_json_object(response) or {}
     except (httpx.HTTPError, ValueError) as exc:
-        raise SkillsMarketplaceError(
-            "skills.sh trending skills are temporarily unavailable",
-            status=502,
-        ) from exc
+        raise SkillsMarketplaceError(unavailable, status=502) from exc
+
+
+async def _trending_skills_sh_skills(
+    workspace_path: Path,
+) -> dict[str, Any]:
+    payload = await _fetch_listing(
+        _skills_client, _TRENDING_URL, "skills.sh trending skills are temporarily unavailable",
+    )
 
     installed = _installed_skill_origins(workspace_path)
     rows = payload.get("skills", [])
@@ -140,7 +153,7 @@ async def _trending_skills_sh_skills(
             continue
         seen_sources.add(source)
         skills.append(skill)
-        if len(skills) >= min(max(limit, 1), 20):
+        if len(skills) >= 8:
             break
 
     return {
@@ -155,7 +168,6 @@ async def search_marketplace_skills(
     query: str,
     workspace_path: Path,
     *,
-    limit: int = 20,
     provider: str = _PROVIDER_ALL,
 ) -> dict[str, Any]:
     normalized = " ".join(query.split())
@@ -166,53 +178,24 @@ async def search_marketplace_skills(
 
     selected = _valid_provider(provider)
     if selected == _PROVIDER_SKILLHUB:
-        return await _search_skillhub_skills(normalized, workspace_path, limit=limit)
+        return await _search_skillhub_skills(normalized, workspace_path)
     if selected == _PROVIDER_SKILLS_SH:
-        return await _search_skills_sh_skills(normalized, workspace_path, limit=limit)
+        return await _search_skills_sh_skills(normalized, workspace_path)
 
-    results = await asyncio.gather(
-        _search_skills_sh_skills(normalized, workspace_path, limit=limit),
-        _search_skillhub_skills(normalized, workspace_path, limit=limit),
-        return_exceptions=True,
+    combined = await _merge_listings(
+        _search_skills_sh_skills(normalized, workspace_path),
+        _search_skillhub_skills(normalized, workspace_path),
     )
-    payloads = [result for result in results if isinstance(result, dict)]
-    if not payloads:
-        raise SkillsMarketplaceError(
-            "skill marketplaces are temporarily unavailable",
-            status=502,
-        )
-    return {
-        "query": normalized,
-        "skills": [
-            skill
-            for payload in payloads
-            for skill in payload.get("skills", [])
-            if isinstance(skill, dict)
-        ],
-        "provider": _PROVIDER_ALL,
-        "install_supported": any(bool(payload.get("install_supported")) for payload in payloads),
-    }
+    return {"query": normalized, **combined}
 
 
 async def _search_skills_sh_skills(
     normalized: str,
     workspace_path: Path,
-    *,
-    limit: int,
 ) -> dict[str, Any]:
-    try:
-        async with _skills_client() as client:
-            response = await client.get(
-                _SEARCH_URL,
-                params={"q": normalized, "limit": min(max(limit, 1), 50)},
-            )
-            response.raise_for_status()
-            payload = _response_json_object(response) or {}
-    except (httpx.HTTPError, ValueError) as exc:
-        raise SkillsMarketplaceError(
-            "skills.sh search is temporarily unavailable",
-            status=502,
-        ) from exc
+    payload = await _fetch_listing(
+        _skills_client, _SEARCH_URL, "skills.sh search is temporarily unavailable", query=normalized,
+    )
 
     installed = _installed_skill_origins(workspace_path)
     rows = payload.get("skills", [])
@@ -235,22 +218,10 @@ async def _search_skills_sh_skills(
 async def _search_skillhub_skills(
     normalized: str,
     workspace_path: Path,
-    *,
-    limit: int,
 ) -> dict[str, Any]:
-    try:
-        async with _skillhub_client() as client:
-            response = await client.get(
-                _SKILLHUB_SEARCH_URL,
-                params={"q": normalized, "limit": min(max(limit, 1), 50)},
-            )
-            response.raise_for_status()
-            payload = _response_json_object(response) or {}
-    except (httpx.HTTPError, ValueError) as exc:
-        raise SkillsMarketplaceError(
-            "SkillHub search is temporarily unavailable",
-            status=502,
-        ) from exc
+    payload = await _fetch_listing(
+        _skillhub_client, _SKILLHUB_SEARCH_URL, "SkillHub search is temporarily unavailable", query=normalized,
+    )
 
     installed = _installed_skill_origins(workspace_path)
     rows = payload.get("results", [])
@@ -270,19 +241,10 @@ async def _search_skillhub_skills(
 
 async def _trending_skillhub_skills(
     workspace_path: Path,
-    *,
-    limit: int,
 ) -> dict[str, Any]:
-    try:
-        async with _skillhub_client() as client:
-            response = await client.get(_SKILLHUB_TRENDING_URL)
-            response.raise_for_status()
-            payload = _response_json_object(response) or {}
-    except (httpx.HTTPError, ValueError) as exc:
-        raise SkillsMarketplaceError(
-            "SkillHub trending skills are temporarily unavailable",
-            status=502,
-        ) from exc
+    payload = await _fetch_listing(
+        _skillhub_client, _SKILLHUB_TRENDING_URL, "SkillHub trending skills are temporarily unavailable",
+    )
 
     installed = _installed_skill_origins(workspace_path)
     rows = payload.get("skills", [])
@@ -293,7 +255,7 @@ async def _trending_skillhub_skills(
         skill = _skillhub_skill(cast(dict[str, Any], row), installed, rank=rank)
         if skill is not None:
             skills.append(skill)
-        if len(skills) >= min(max(limit, 1), 20):
+        if len(skills) >= 8:
             break
     return {
         "skills": skills,

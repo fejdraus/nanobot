@@ -287,7 +287,7 @@
   "providerIcons": {
     "title": "Icônes des fournisseurs",
     "description": "Comparez les tailles normale, compacte et remplie, ainsi que l’état non configuré du sélecteur.",
-    "options": "provider choisit une icône existante ; compact et fill contrôlent la taille. showBrandLogos=false utilise les icônes intégrées.",
+    "options": "provider choisit une icône existante ; compact et fill contrôlent la taille.",
     "size": "Taille des icônes"
   },
   "timezone": {
@@ -378,7 +378,7 @@
   },
   "voice": {
     "title": "Paramètres de transcription",
-    "description": "Activez la transcription ; modifiez le modèle, la langue et les limites de durée et de taille ; essayez l’enregistrement automatique.",
+    "description": "Activez la transcription des messages vocaux des canaux de discussion. Choisissez le fournisseur, le modèle et la langue, puis testez l’enregistrement automatique.",
     "options": "settings fournit les informations du fournisseur ; le parent gère form et les rappels d’enregistrement."
   },
   "safety": {
@@ -462,8 +462,6 @@
     "added": "{{name}} ajouté",
     "signedIn": "Autorisation d’aperçu définie sur connecté",
     "signedOut": "Autorisation d’aperçu définie sur déconnecté",
-    "builtInIcons": "Utiliser les icônes intégrées",
-    "brandIcons": "Utiliser les icônes de marque",
     "configured": "Fournisseurs configurés : {{count}}",
     "providerAdded": "Fournisseur ajouté"
   },

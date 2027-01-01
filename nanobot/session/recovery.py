@@ -96,6 +96,10 @@ def record_pending_followup(session: Session, message: InboundMessage) -> str | 
     return followup_id
 
 
+def has_unconsumed_followups(session: Session) -> bool:
+    return any(row.get("id") not in session.consumed_followup_ids for row in _pending_followup_records(session))
+
+
 def pending_followups(session: Session) -> list[InboundMessage]:
     messages: list[InboundMessage] = []
     for record in _pending_followup_records(session):
@@ -427,13 +431,12 @@ def restore_runtime_checkpoint(session: Session) -> bool:
     return True
 
 
-def discard_runtime_checkpoint(session: Session) -> bool:
+def discard_runtime_checkpoint(session: Session) -> None:
     if RUNTIME_CHECKPOINT_KEY not in session.metadata:
-        return False
+        return
     session.metadata.pop(RUNTIME_CHECKPOINT_KEY, None)
     session.provider_state = None
     session.updated_at = datetime.now()
-    return True
 
 
 def restore_pending_interruption(session: Session, *, superseded: bool = False) -> bool:

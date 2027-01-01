@@ -34,7 +34,7 @@ interface ScrollView {
   holdHeader(): void;
   capture(searchId?: string): void;
   clearAnchor(): void;
-  observeAnchor(top: number): void;
+  observeAnchor(port: ScrollMetrics): void;
   beforePrepend(): void;
   expand(update: (count: number) => number): void;
   returnToLive(): void;
@@ -123,11 +123,11 @@ export class ViewportScroll {
     const owner = this.motion.observeScroll(near && !nav?.window);
     this.view.updateVisibility();
     if (owner === "user") {
-      this.view.observeAnchor(port.scrollTop);
+      this.view.observeAnchor(port);
       if (!allowLoad) return;
       this.prefetch(port, state);
       this.advance(nav, port, distance, near && forward);
-    } else if (owner === "navigation" && nav?.target?.search && this.motion.isBrowsingHistory()) {
+    } else if (owner === "navigation" && nav?.target?.query && this.motion.isBrowsingHistory()) {
       this.view.capture(nav.target.id);
     } else if (near) this.view.clearAnchor();
   }

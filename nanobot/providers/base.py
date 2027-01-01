@@ -71,7 +71,6 @@ def resolve_stream_idle_timeout_s(
     *,
     env_value: str | None = None,
     default: float = DEFAULT_STREAM_IDLE_TIMEOUT_S,
-    maximum: float = MAX_STREAM_IDLE_TIMEOUT_S,
 ) -> float:
     raw = os.environ.get(STREAM_IDLE_TIMEOUT_ENV) if env_value is None else env_value
     if raw is None or not raw.strip():
@@ -84,9 +83,9 @@ def resolve_stream_idle_timeout_s(
     if value <= 0:
         logger.warning("Ignoring non-positive {}={!r}; using {}", STREAM_IDLE_TIMEOUT_ENV, raw, default)
         return default
-    if value > maximum:
-        logger.warning("Clamping {}={!r} to {}", STREAM_IDLE_TIMEOUT_ENV, raw, maximum)
-        return maximum
+    if value > MAX_STREAM_IDLE_TIMEOUT_S:
+        logger.warning("Clamping {}={!r} to {}", STREAM_IDLE_TIMEOUT_ENV, raw, MAX_STREAM_IDLE_TIMEOUT_S)
+        return MAX_STREAM_IDLE_TIMEOUT_S
     return value
 
 
@@ -646,19 +645,6 @@ class LLMProvider(ABC):
                 ordered_unique.append(idx)
         return ordered_unique
 
-    @staticmethod
-    def _sanitize_request_messages(
-        messages: list[dict[str, Any]],
-        allowed_keys: frozenset[str],
-    ) -> list[dict[str, Any]]:
-        sanitized: list[dict[str, Any]] = []
-        for msg in messages:
-            clean = {k: v for k, v in msg.items() if k in allowed_keys}
-            if clean.get("role") == "assistant" and "content" not in clean:
-                clean["content"] = None
-            sanitized.append(clean)
-        return sanitized
-
     @abstractmethod
     async def chat(
         self,
@@ -828,9 +814,11 @@ class LLMProvider(ABC):
         error_type, error_code = cls._extract_error_type_code(payload)
         header_delay = cls._extract_retry_after_from_headers(headers)
         delay = header_delay if header_delay is not None else cls._extract_retry_after(message)
+        usage = getattr(error, "usage", None)
         return LLMResponse(
             content=message,
             finish_reason="error",
+            usage=usage if isinstance(usage, LLMUsage) else None,
             retry_after=delay,
             error_status_code=int(status) if status is not None else None,
             error_kind=next((token for token in ("timeout", "connection") if token in kind), None),

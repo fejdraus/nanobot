@@ -103,7 +103,6 @@ type CatalogProps = {
   mcpFieldValues: Record<string, Record<string, string>>;
   customMcpForm: CustomMcpForm;
   mcpConfigImport: string;
-  showBrandLogos: boolean;
   requiresRestartPending: boolean;
   onQueryChange: (value: string) => void;
   onFilterChange: (value: AppsCatalogFilter) => void;
@@ -122,7 +121,6 @@ type CatalogProps = {
   onSaveCustomMcp: () => void;
   onImportMcpConfig: () => void;
   onMcpToolsChange: Management["onToolsChange"];
-  onRetryCatalog?: () => void;
   onRestart?: () => void;
   isRestarting?: boolean;
 };
@@ -175,22 +173,28 @@ function catalogRows({ cliApps, mcpPresets, filter }: CatalogProps, term: string
   return { rows, hidden };
 }
 
-export function AppsCatalogPage(props: Omit<CatalogProps, "filter" | "onFilterChange">) {
-  const [selection, setSelection] = useState<AppsCatalogFilter | null>(() => props.setupName ? { kind: "mcp", status: "all" } : null);
-  const hasReady = Boolean(
-    props.cliApps?.apps.some(app => app.installed) || props.mcpPresets?.presets.some(mcpPresetReady),
+export function AppsCatalogPage(props: Omit<CatalogProps, "filter" | "onFilterChange"> & { mcpFilterSignal?: number }) {
+  const { mcpFilterSignal, ...catalogProps } = props;
+  const [selection, setSelection] = useState<AppsCatalogFilter | null>(() =>
+    catalogProps.setupName || mcpFilterSignal ? { kind: "mcp", status: "all" } : null,
   );
-  const waiting = (props.cliAppsLoading && !props.cliApps) || (props.mcpPresetsLoading && !props.mcpPresets);
+  const hasReady = Boolean(
+    catalogProps.cliApps?.apps.some(app => app.installed) || catalogProps.mcpPresets?.presets.some(mcpPresetReady),
+  );
+  const waiting = (catalogProps.cliAppsLoading && !catalogProps.cliApps) || (catalogProps.mcpPresetsLoading && !catalogProps.mcpPresets);
   const filter: AppsCatalogFilter = selection ?? { kind: "all", status: hasReady || waiting ? "ready" : "all" };
   useEffect(() => {
-    if (selection === null && (hasReady || (props.cliApps && props.mcpPresets))) {
+    if (mcpFilterSignal) setSelection({ kind: "mcp", status: "all" });
+  }, [mcpFilterSignal]);
+  useEffect(() => {
+    if (selection === null && (hasReady || (catalogProps.cliApps && catalogProps.mcpPresets))) {
       setSelection({ kind: "all", status: hasReady ? "ready" : "all" });
     }
-  }, [selection, hasReady, props.cliApps, props.mcpPresets]);
+  }, [selection, hasReady, catalogProps.cliApps, catalogProps.mcpPresets]);
 
   return (
     <ToastProvider scopeKey="apps">
-      <AppsCatalogSettings {...props} filter={filter} onFilterChange={setSelection} showSearch={false} />
+      <AppsCatalogSettings {...catalogProps} filter={filter} onFilterChange={setSelection} showSearch={false} />
     </ToastProvider>
   );
 }
@@ -212,7 +216,7 @@ export function AppsCatalogSettings(props: CatalogProps) {
   const needsCli = filter.kind !== "mcp" && !cliApps;
   const loading = (props.mcpPresetsLoading && !mcpPresets) || (props.cliAppsLoading && needsCli);
   const failed = !loading && (!mcpPresets || needsCli);
-  const retry = props.onRetryCatalog ?? retryActiveAppsCatalog;
+  const retry = retryActiveAppsCatalog;
   const status = props.cliMessage || props.mcpMessage;
   const error = props.mcpError || props.cliError;
   const showToast = useToast();
@@ -261,7 +265,7 @@ export function AppsCatalogSettings(props: CatalogProps) {
               { value: "all", label: t("settings.apps.allTypes") },
               { value: "cli", label: t("settings.apps.filterCli", "CLI Apps") },
               { value: "plugins", label: pluginLabel },
-              { value: "mcp", label: t("settings.apps.filterMcp", "MCP") },
+              { value: "mcp", label: t("settings.apps.filterMcp", "MCP"), targetId: "apps:mcp" },
             ]}
             onChange={kind => onFilterChange({ ...filter, kind })}
           />
@@ -443,7 +447,7 @@ function ActionMenu({ items, ...trigger }: ActionButtonProps & { items: MenuActi
 
 function dialogProps(catalog: CatalogProps, app: McpPresetInfo, onOpenChange: Management["onOpenChange"]) {
   return {
-    icon: <AppLogo app={app} showBrandLogos={catalog.showBrandLogos} compact />,
+    icon: <AppLogo app={app} compact />,
     actionKey: catalog.mcpActionKey,
     onAction: catalog.onMcpAction,
     onOpenChange,
@@ -475,7 +479,7 @@ function CliRow({ t, catalog, term, defer, remove, app, plugin }: RowProps & {
 
   return (
     <article className="apps-catalog-row flex min-w-0 items-center gap-3 px-3 py-3">
-      <AppLogo cli app={app} showBrandLogos={catalog.showBrandLogos} defer={defer} />
+      <AppLogo cli app={app} defer={defer} />
       <div className="min-w-0 flex-1">
         <AppHeading title={app.display_name} term={term} badge={t("settings.apps.cliLabel", "App")} />
         <p className="mt-0.5 truncate text-[12.5px] leading-5 text-muted-foreground">
@@ -529,7 +533,7 @@ function McpRow({ catalog, t, preset, term, defer, remove, managed, onManage, oa
   oauthStatus: string;
 }) {
   const { name, display_name, enabled, install_supported, installed, configured: hasConfig, required_fields } = preset;
-  const { mcpActionKey, onSetupOpened, onMcpAction, showBrandLogos } = catalog;
+  const { mcpActionKey, onSetupOpened, onMcpAction } = catalog;
   const [tab, setTab] = useState<McpManagementTab>("overview");
   const statusId = useId();
   const setup = catalog.setupName === name;
@@ -630,7 +634,7 @@ function McpRow({ catalog, t, preset, term, defer, remove, managed, onManage, oa
           onClick={() => manage()}
           className="flex min-w-0 flex-[1_1_6rem] items-center gap-3 rounded-control text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <AppLogo app={preset} showBrandLogos={showBrandLogos} defer={defer} />
+          <AppLogo app={preset} defer={defer} />
           <div className="min-w-0 flex-1">
             <AppHeading title={display_name} term={term} badge={badge} stack={plugin && badge !== undefined} />
             <p id={statusId} className={cn(
@@ -957,18 +961,16 @@ function McpCustomServerPanel({
   );
 }
 
-function AppLogo({ app, cli, compact, showBrandLogos, defer }: {
+function AppLogo({ app, cli, compact, defer }: {
   app: CliAppInfo | McpPresetInfo;
   cli?: boolean;
   compact?: boolean;
-  showBrandLogos: boolean;
   defer?: boolean;
 }) {
   const urls = useMemo(() => cli && isGenericRepositoryLogoUrl(app.logo_url)
     ? [] : logoFallbackUrls(app.logo_url), [cli, app.logo_url]);
   const { logoUrl, logoLoaded, onLogoError, onLogoLoad } = useLogoFallback(urls);
-  const show = showBrandLogos || (!cli && app.logo_url?.startsWith("data:image/"));
-  const image = show && logoUrl ? (
+  const image = logoUrl ? (
     <CatalogLogoImage
       defer={defer}
       src={logoUrl}
@@ -985,7 +987,10 @@ function AppLogo({ app, cli, compact, showBrandLogos, defer }: {
       onError={onLogoError}
     />
   ) : null;
-  const base = cn("grid shrink-0 place-items-center", compact ? "h-10 w-10 rounded-control" : "h-9 w-9 rounded-[10px]");
+  const base = cn("grid h-9 w-9 shrink-0 place-items-center", compact ? "rounded-control" : "rounded-[10px]");
+  if (compact && !image && app.source !== "agent-plugin") {
+    return <span className={cn(base, "bg-foreground/[0.06]")}><McpIcon className="size-6" aria-hidden /></span>;
+  }
   if (!cli) return image ? <span className={cn(base, "overflow-hidden")}>{image}</span> : (
     <span className={cn(base, "font-semibold text-[12px]", app.brand_color ? "text-white" : "text-muted-foreground")}
       style={{ backgroundColor: app.brand_color || "hsl(var(--muted))" }}>
@@ -1008,7 +1013,7 @@ function AppLogo({ app, cli, compact, showBrandLogos, defer }: {
 
 function CliAppReadyPanel({ app, catalog, onDismiss }: { app: CliAppInfo; catalog: CatalogProps; onDismiss: () => void }) {
   const { t } = useTranslation();
-  const { showBrandLogos, onBackToChat } = catalog;
+  const { onBackToChat } = catalog;
   const prompt = t("settings.cliApps.readyPrompt", {
     name: app.name,
     defaultValue: "Use @{{name}} to inspect what this CLI can do.",
@@ -1017,7 +1022,7 @@ function CliAppReadyPanel({ app, catalog, onDismiss }: { app: CliAppInfo; catalo
   return (
     <section className="rounded-control bg-settings-surface px-4 py-3">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <AppLogo cli app={app} showBrandLogos={showBrandLogos} />
+        <AppLogo cli app={app} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h3 className="truncate text-[14px] font-semibold leading-5 text-foreground">{app.display_name}</h3>

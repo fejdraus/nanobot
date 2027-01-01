@@ -23,8 +23,7 @@
         "label": "Règles des groupes",
         "choices": {
           "mention": "Mentions uniquement",
-          "open": "Tous les messages",
-          "allowlist": "Liste d’autorisation"
+          "open": "Tous les messages"
         }
       },
       "allowFrom": {
@@ -83,6 +82,8 @@
     "waiting": "En attente d’autorisation...",
     "connected": "Feishu est connecté.",
     "stopped": "Connexion arrêtée.",
+    "expired": "Cette connexion Feishu a expiré. Recommencez.",
+    "failed": "Impossible de connecter Feishu. Réessayez.",
     "connecting": "Connexion...",
     "reauthorize": "Réautoriser",
     "removeAssistant": "Supprimer",

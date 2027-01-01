@@ -4,7 +4,7 @@ import { queueActions, restoreQueuedPrompt, type QueuedPrompt, type QueuedPrompt
 import type { AttachedImage, RestoredReadyImage } from "@/hooks/useAttachedImages";
 import { QueuedGuidanceContext, type QueuedGuidance } from "@/lib/queued-guidance-presence";
 
-export { queuedImagesToSendImages, queuedUploadBytes, type QueuedPromptContent } from "@/application/composer/queue";
+export type { QueuedPromptContent } from "@/application/composer/queue";
 
 let pageIds = new WeakMap<QueuedGuidance, string>();
 
@@ -79,7 +79,7 @@ if (typeof window !== "undefined") {
 }
 
 export function readyImagesToQueuedImages(images: AttachedImage[]): RestoredReadyImage[] {
-  return images.map(({ dataUrl, local, kind, file }) => ({ dataUrl, local, kind, name: file.name }));
+  return images.map(({ id, dataUrl, local, kind, file }) => ({ id, dataUrl, local, kind, name: file.name }));
 }
 
 export function useQueuedPrompt(

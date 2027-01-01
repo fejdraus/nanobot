@@ -108,9 +108,11 @@ app = typer.Typer(
 console = Console()
 app.command()(update)
 
+from nanobot.cli.mobile import app as mobile_app  # noqa: E402
 from nanobot.cli.remote import app as remote_app  # noqa: E402
 
 app.add_typer(remote_app, name="remote")
+app.add_typer(mobile_app, name="mobile")
 
 def version_callback(value: bool):
     if value:
@@ -343,7 +345,7 @@ def _onboard_plugins(config_path: Path) -> None:
     if not plugins:
         return
 
-    with open(config_path, encoding="utf-8") as f:
+    with open(config_path, encoding="utf-8-sig") as f:
         data = json.load(f)
 
     channels = data.setdefault("channels", {})

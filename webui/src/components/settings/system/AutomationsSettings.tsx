@@ -17,6 +17,7 @@ import { channelUiOwner, channelUiPresentation } from "@/channel-plugins/registr
 import { AutomationCalendar } from "@/components/settings/system/AutomationCalendar";
 import { SkeletonStatus } from "@/components/settings/shared/SkeletonStatus";
 import { TimezonePicker } from "@/components/settings/shared/TimezonePicker";
+import { useUnsavedDialogGuard } from "@/components/settings/shared/useUnsavedDialogGuard";
 import { AutomationRunDialog } from "@/components/settings/system/AutomationRunDialog";
 import { AutomationChatBinding, type AutomationChatNames, type ChangeAutomationChat } from "@/components/settings/system/AutomationChatBinding";
 import { AutomationRunAtPicker, parseAutomationRunAt } from "@/components/settings/system/AutomationRunAtPicker";
@@ -42,6 +43,7 @@ import {
 } from "@/components/ui/dialog";
 import { formControlFocusClassName } from "@/components/ui/form-control";
 import { Input } from "@/components/ui/input";
+import { compactModalFooter } from "@/components/ui/layer-parts";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
 import { useAutomationDeletion } from "@/components/AutomationDeletion";
@@ -470,11 +472,20 @@ type DetailDialogProps = DetailProps & Pick<AutomationsSettingsProps, "token" | 
 export function AutomationDetailDialog({
   token = "", chatNames, onChangeChat, job, open, onOpenChange, onCloseAutoFocus, ...details
 }: DetailDialogProps) {
+  const [bindingState, setBindingState] = useState({ dirty: false, saving: false });
+  useEffect(() => {
+    if (!open) setBindingState({ dirty: false, saving: false });
+  }, [open, job?.id]);
+  const bindingGuard = useUnsavedDialogGuard({
+    dirty: open && bindingState.dirty,
+    busy: bindingState.saving,
+    onDiscard: () => onOpenChange(false),
+  });
   const panel = (chatPicker?: ReactNode) => job && (
     <AutomationDetailPanel key={job.id} {...details} job={job} chatPicker={chatPicker} />
   );
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+  return <>
+    <Dialog open={open} onOpenChange={(next) => { if (next) onOpenChange(true); else bindingGuard.requestDismiss(); }}>
       {job ? (
         <DialogContent
           padding="none"
@@ -485,18 +496,22 @@ export function AutomationDetailDialog({
             "flex max-h-[calc(100dvh-2rem)] max-w-[520px] flex-col text-sm font-normal leading-normal text-foreground",
             job.protected && "max-w-[440px]",
           )}
+          onEscapeKeyDown={(event) => { bindingGuard.guardEvent(event); }}
+          onPointerDownOutside={(event) => { bindingGuard.guardEvent(event); }}
           onCloseAutoFocus={onCloseAutoFocus}
         >
           <ToastProvider scopeKey={job.id}>
             <LocalToastViewport surface="catalog" />
             {job.chat_binding_revision && onChangeChat ? (
-              <AutomationChatBinding key={job.id} job={job} token={token} chatNames={chatNames} onSave={onChangeChat}>{panel}</AutomationChatBinding>
+              <AutomationChatBinding key={job.id} job={job} token={token} chatNames={chatNames} onSave={onChangeChat}
+                onDraftStateChange={setBindingState}>{panel}</AutomationChatBinding>
             ) : panel()}
           </ToastProvider>
         </DialogContent>
       ) : null}
     </Dialog>
-  );
+    {bindingGuard.confirmation}
+  </>;
 }
 
 function AutomationDetailPanel({
@@ -752,9 +767,14 @@ export function AutomationEditDialog({
       return "UTC";
     }
   }, []);
-  const [draft, setDraft] = useState<AutomationEditDraft>(() => automationDraftFromJob(null));
+  const [initialDraft, setInitialDraft] = useState<AutomationEditDraft>(() => automationDraftFromJob(job));
+  const [draft, setDraft] = useState<AutomationEditDraft>(() => initialDraft);
   const id = useId();
-  useEffect(() => setDraft(automationDraftFromJob(job)), [job]);
+  useEffect(() => {
+    const next = automationDraftFromJob(job);
+    setInitialDraft(next);
+    setDraft(next);
+  }, [job]);
   const update = (changes: Partial<AutomationEditDraft>) => setDraft(prev => ({ ...prev, ...changes }));
   const localTrigger = isLocalTriggerAutomation(job);
   const { errors, payload } = automationEdit(draft, job?.schedule, localTrigger, t);
@@ -763,7 +783,7 @@ export function AutomationEditDialog({
     ? formatCronScheduleSummary(draft.cron, locale, tx)
     : null;
   const errorId = (key: EditField) => errors[key] ? `${id}-${key}-error` : undefined;
-  const labelClass = "text-[12px] font-medium text-muted-foreground";
+  const labelClass = "block text-ui-label font-medium text-muted-foreground";
   const field = (key: EditField, control: ReactNode) => (
     <div className="space-y-1.5">
       {control}
@@ -785,7 +805,7 @@ export function AutomationEditDialog({
       <label className="block space-y-1.5">
         <span className={labelClass}>{title}</span>
         {key === "message" ? (
-          <Textarea {...binding} className="min-h-[160px] resize-none text-[13px] leading-5 aria-[invalid=true]:border-destructive" />
+          <Textarea {...binding} rows={4} className="max-h-52 min-h-24 resize-none rounded-xl text-ui leading-5 [field-sizing:content] aria-[invalid=true]:border-destructive" />
         ) : (
           <Input {...binding}
             {...(key === "every" ? { type: "number", min: 1, step: 1 } : {})}
@@ -807,36 +827,43 @@ export function AutomationEditDialog({
     onOpenChange(open);
     if (!open && job) onCancel?.(job);
   };
+  const dirty = Boolean(job) && JSON.stringify(draft) !== JSON.stringify(initialDraft);
+  const dismissGuard = useUnsavedDialogGuard({ dirty, busy: saving, onDiscard: () => changeOpen(false) });
 
-  return (
+  return <>
     <Dialog
       open={Boolean(job)}
-      onOpenChange={changeOpen}
+      onOpenChange={(open) => { if (open) changeOpen(true); else dismissGuard.requestDismiss(); }}
     >
       {job ? (
         <DialogContent
           {...dialogFocus}
           aria-describedby={undefined}
           showCloseButton={!saving}
-          className="w-[min(calc(100vw-2rem),34rem)]"
+          className="grid-cols-1 p-5 sm:p-6"
+          onPointerDownOutside={(event) => { dismissGuard.guardEvent(event); }}
           onEscapeKeyDown={(event) => {
             if (event.target instanceof Element && event.target.closest("[data-automation-date-calendar]")) {
               event.preventDefault();
+              return;
             }
+            dismissGuard.guardEvent(event);
           }}
         >
-          <form className="space-y-5" onSubmit={submit}>
+          <form className="space-y-4" onSubmit={submit}>
             <DialogHeader>
-              <DialogTitle>{tx("settings.automations.editTitle", "Edit automation")}</DialogTitle>
+              <DialogTitle className="text-base tracking-tight">{tx("settings.automations.editTitle", "Edit automation")}</DialogTitle>
             </DialogHeader>
 
-            <div className="space-y-4">
+            <div className="space-y-3">
               {field("name", input("name", tx("settings.automations.fields.name", "Name")))}
               {!localTrigger && <>
                 {field("message", input("message", tx("settings.automations.fields.message", "Message")))}
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <span className={labelClass}>{scheduleLabel}</span>
                   <SegmentedControl<ScheduleKind>
+                    className="w-full"
+                    itemClassName="flex-1 whitespace-normal px-1 py-1.5 text-ui [overflow-wrap:anywhere]"
                     mode="radio"
                     ariaLabel={scheduleLabel}
                     value={draft.scheduleKind}
@@ -858,7 +885,7 @@ export function AutomationEditDialog({
                           value={draft.everyUnit}
                           onChange={event => update({ everyUnit: event.target.value as AutomationEveryUnit })}
                           className={cn(
-                            "glass-control h-10 w-full rounded-control border px-3 text-[13px] text-foreground transition-colors",
+                            "glass-control h-10 w-full rounded-full border px-3 text-ui text-foreground transition-colors",
                             formControlFocusClassName,
                           )}
                         >
@@ -872,7 +899,7 @@ export function AutomationEditDialog({
                     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem]">
                       {input("cron", tx("settings.automations.fields.cronExpression", "Cron expression"))}
                       <div className="space-y-1.5">
-                        <label htmlFor={`${id}-tz`} className={cn("block", labelClass)}>{timezone}</label>
+                        <label htmlFor={`${id}-tz`} className={labelClass}>{timezone}</label>
                         <TimezonePicker
                           id={`${id}-tz`}
                           aria-label={timezone}
@@ -898,7 +925,7 @@ export function AutomationEditDialog({
               </AnimatedPresencePanel>
             </div>
 
-            <DialogFooter>
+            <DialogFooter className={compactModalFooter}>
               <Button
                 type="button"
                 variant="ghost"
@@ -916,7 +943,8 @@ export function AutomationEditDialog({
         </DialogContent>
       ) : null}
     </Dialog>
-  );
+    {dismissGuard.confirmation}
+  </>;
 }
 
 function isLocalTriggerAutomation(job: SessionAutomationJob | null) {

@@ -287,7 +287,7 @@
   "providerIcons": {
     "title": "Iconos de proveedores",
     "description": "Compara los tamaños normal, compacto y de relleno, y el estado sin configurar del selector.",
-    "options": "provider selecciona un icono existente; compact y fill controlan el tamaño. showBrandLogos=false usa iconos integrados.",
+    "options": "provider selecciona un icono existente; compact y fill controlan el tamaño.",
     "size": "Tamaño del icono"
   },
   "timezone": {
@@ -378,7 +378,7 @@
   },
   "voice": {
     "title": "Ajustes de transcripción",
-    "description": "Activa la transcripción, edita modelo, idioma y límites de duración y tamaño de carga; prueba el guardado automático.",
+    "description": "Activa la transcripción de mensajes de voz de los canales de chat. Elige el proveedor, el modelo y el idioma y prueba el guardado automático.",
     "options": "settings proporciona información del proveedor; el padre gestiona form y las funciones de guardado."
   },
   "safety": {
@@ -462,8 +462,6 @@
     "added": "Se añadió {{name}}",
     "signedIn": "Autorización de vista previa configurada con sesión iniciada",
     "signedOut": "Autorización de vista previa configurada sin sesión",
-    "builtInIcons": "Usar iconos integrados",
-    "brandIcons": "Usar iconos de marca",
     "configured": "Proveedores configurados: {{count}}",
     "providerAdded": "Proveedor añadido"
   },

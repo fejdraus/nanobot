@@ -389,6 +389,7 @@ def _run_claimed_gateway(
     from nanobot.bus.queue import MessageBus
     from nanobot.channels.manager import ChannelManager
     from nanobot.cli.legacy_heartbeat import try_import_heartbeat_task
+    from nanobot.config.loader import load_config
     from nanobot.config.watcher import watch_config_file
     from nanobot.cron.bound_runner import run_bound_cron_job
     from nanobot.cron.service import CronJobSkippedError, CronService
@@ -482,11 +483,20 @@ def _run_claimed_gateway(
         **kwargs: Any,
     ) -> ProviderSnapshot:
         try:
-            return _observe_provider(load_provider_snapshot(*args, **kwargs))
+            snapshot = load_provider_snapshot(*args, **kwargs)
         except ValueError as exc:
-            if unconfigured_provider_error is None:
+            if unconfigured_provider_error is not None:
+                return _observe_provider(build_unconfigured_provider_snapshot(config, str(exc)))
+            # WebUI can remove the default connection while the gateway is running.
+            # Keep explicit preset requests strict, just as before removal.
+            if kwargs.get("preset_name") is not None or not _webui_channel_enabled(config):
                 raise
-            return _observe_provider(build_unconfigured_provider_snapshot(config, str(exc)))
+            saved = load_config(Path(config_path))
+            connection = saved.get_provider()
+            if connection is not None and connection != type(connection)():
+                raise
+            snapshot = build_unconfigured_provider_snapshot(saved, str(exc))
+        return _observe_provider(snapshot)
 
     if unconfigured_provider_error is not None:
         provider_snapshot = _observe_provider(
@@ -611,7 +621,6 @@ def _run_claimed_gateway(
         )
 
     from nanobot.agent.web_runtime import apply_web_fields
-    from nanobot.config.loader import load_config
     from nanobot.webui.settings_apply import SettingsApplyState
 
     load_saved_config = partial(load_config, Path(config_path))
@@ -630,7 +639,7 @@ def _run_claimed_gateway(
         webui_refresh_runtime_config=_webui_refresh_runtime_config,
         settings_store=agent.settings_store,
         webui_apply_state=apply_state,
-        webui_pending_automations_for_session=agent.pending_automations_for_session,
+        webui_pending_automations_for_session=trigger_store.pending_automations_for_session,
         webui_static_dist=webui_static_dist,
         webui_socket=webui_socket,
         webui_runtime_surface=webui_runtime_surface,
@@ -640,7 +649,7 @@ def _run_claimed_gateway(
         webui_mcp_apply_proxy=mcp_provider.apply_proxy,
         webui_image_generation_reload=_webui_image_generation_reload,
         webui_skill_state_action=_webui_skill_state_action,
-        webui_recovery_action=recovery.handle_action,
+        webui_recovery=recovery,
         webui_request_gateway_stop=shutdown_event.set,
         webui_discard_session=agent.discard_session,
         webui_subagent_service=getattr(agent, "subagents", None),
@@ -849,7 +858,7 @@ def _run_claimed_gateway(
                 asyncio.create_task(
                     run_local_trigger_queue(
                         store=trigger_store,
-                        submit_turn=agent.submit_automation_turn,
+                        subagents=agent.subagents,
                         is_channel_enabled=lambda name: channels.get_channel(name) is not None,
                         admission=bus.admission,
                     ),
@@ -905,8 +914,6 @@ def _run_claimed_gateway(
             )
             if runtime_tasks in done:
                 await runtime_tasks
-            else:
-                runtime_tasks.cancel()
         except KeyboardInterrupt:
             console.print("\nShutting down...")
         except WebUIDevError:
@@ -919,12 +926,14 @@ def _run_claimed_gateway(
             raise typer.Exit(1)
         finally:
             try:
+                agent.preserve_inflight_turns_on_shutdown()
+                if runtime_tasks and not runtime_tasks.done():
+                    runtime_tasks.cancel()
                 if shutdown_task and not shutdown_task.done():
                     shutdown_task.cancel()
                     with suppress(asyncio.CancelledError):
                         await shutdown_task
                 await cron.aclose()
-                agent.preserve_inflight_turns_on_shutdown()
                 agent.stop()
                 await _close_gateway_runtime(
                     agent,

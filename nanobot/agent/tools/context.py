@@ -11,7 +11,6 @@ from nanobot.config.network import NetworkConfig
 if TYPE_CHECKING:
     from nanobot.agent.subagent import SubagentService
     from nanobot.agent.tools.exec_session import ExecSessionManager
-    from nanobot.agent.tools.file_state import FileStates
     from nanobot.agent.tools.runtime_control import RuntimeControl
     from nanobot.bus.queue import MessageBus
     from nanobot.config.schema import ProvidersConfig, ToolsConfig
@@ -48,6 +47,7 @@ class RequestContext:
     log_content: bool = True
     can_receive_background_results: bool = True
     persist_session: bool = True
+    disabled_tools: frozenset[str] = field(default=frozenset(), kw_only=True)
     workspace_scope: WorkspaceScope | None = None
     inbox_empty: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
 
@@ -98,7 +98,6 @@ class ToolContext:
     cron_service: CronService | None = None
     exec_session_manager: ExecSessionManager | None = None
     sessions: SessionManager | None = None
-    file_state_store: FileStates | None = None
     provider_snapshot_loader: Callable[..., ProviderSnapshot] | None = None
     providers_config: ProvidersConfig | None = None
     timezone: str = "UTC"

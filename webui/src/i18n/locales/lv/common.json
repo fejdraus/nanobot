@@ -415,19 +415,17 @@
       "deliveryFailed": "Neizdevās nosūtīt savienošanas pārī kodu. Pārbaudiet šī bota ziņojumu sūtīšanas atļaujas un vārtejas žurnālus, pēc tam nosūtiet tam vēl vienu privātu ziņojumu, lai mēģinātu vēlreiz.",
       "deliverySending": "Sūta savienošanas pārī kodu uz jūsu tērzēšanu. Ja tas nepienāk, nosūtiet botam vēl vienu privātu ziņojumu, lai mēģinātu vēlreiz.",
       "title": "Savienot kontu pārī",
-      "description": "Ievadiet tērzēšanā saņemto savienošanas pārī kodu.",
+      "description": "Ievadiet savienošanas pārī kodu",
       "code": "Savienošanas pārī kods",
       "matched": "Atrasts {{channel}}. Savienojas",
-      "expiresInline": "Koda derīgums beidzas {{expires}}.",
+      "expiresInline": "Derīgs vēl {{expires}}",
       "queueCount": "Gaida: {{count}}",
-      "noMatch": "Neviens gaidošais pieprasījums neatbilst šim kodam.",
+      "noMatch": "Kods nesakrīt",
       "deny": "Noraidīt",
       "snooze": "Apstrādāt vēlāk",
       "pendingBadge": "Gaida savienošanu pārī ({{count}})",
-      "expiresSoon": "drīz",
+      "expiresSoon": "Drīz beigsies derīguma termiņš",
       "codeExpired": "Savienošanas pārī kodam beidzies derīguma termiņš.",
-      "expiresSeconds": "pēc {{count}} s",
-      "expiresMinutes": "pēc {{count}} min",
       "previousRequest": "Iepriekšējais pieprasījums savienot pārī",
       "nextRequest": "Nākamais pieprasījums savienot pārī",
       "queuePosition": "{{current}} / {{total}}",
@@ -444,6 +442,28 @@
     "disconnectedToast": "Savienojums pārtraukts. Pagaidu tērzēšana saglabāta tikai lasīšanas režīmā, lai varētu nokopēt saturu.",
     "disconnectedPlaceholder": "Savienojums pārtraukts. Nokopējiet nepieciešamo saturu vai aizveriet šo pagaidu tērzēšanu.",
     "closingToast": "Pagaidu tērzēšana tiks aizvērta"
+  },
+  "shortcuts": {
+    "title": "Īsinājumtaustiņi",
+    "commands": "Komandas",
+    "search": "Meklēt komandas",
+    "empty": "Nav atbilstošu komandu",
+    "topic": "Pašreizējā tēma",
+    "switch": "Tēmu un rūšu pārslēgšana",
+    "navigation": "Navigācija",
+    "keyboard": "Ievade un vadība",
+    "focus": "Pāriet uz ziņojuma lauku",
+    "copy": "Kopēt pēdējo atbildi",
+    "edit": "Rediģēt pēdējo ziņojumu",
+    "previous": "Iepriekšējā tēma",
+    "next": "Nākamā tēma",
+    "previousPane": "Iepriekšējā rūts",
+    "nextPane": "Nākamā rūts",
+    "browse": "Pārlūkot tēmas sākumlapā",
+    "newline": "Jauna rinda",
+    "notices": "Pāriet uz paziņojumu",
+    "theme": "Pārslēgt gaišo vai tumšo režīmu",
+    "run": "Izpildīt"
   },
   "sidebar": {
     "newChat": "Jauna tēma",
@@ -762,6 +782,7 @@
       "usage": "Lietojums",
       "appearance": "Izskats",
       "notifications": "Paziņojumi",
+      "devices": "Ierīces",
       "models": "Modeļi",
       "providers": "Sniedzēji",
       "image": "Attēli",
@@ -937,7 +958,6 @@
       "activityMode": "Darbību detaļas",
       "fileEditDisplay": "Rediģējumu priekšskatījums",
       "codeWrap": "Koda aplaušana",
-      "brandLogos": "Zīmolu logotipi",
       "browserNotifications": "Pārlūkprogrammas paziņojumi",
       "notificationReplyPreview": "Rādīt atbildes priekšskatījumu",
       "notificationSound": "Pabeigšanas skaņa",
@@ -966,8 +986,6 @@
       "transcriptionProviderStatus": "Iestatīšanas statuss",
       "transcriptionModel": "Modelis",
       "transcriptionLanguage": "Valoda",
-      "voiceDuration": "Maksimālais ilgums (sekundes)",
-      "voiceUpload": "Maksimālais augšupielādes izmērs (MB)",
       "streamingText": "Teksta straumēšana"
     },
     "help": {
@@ -981,7 +999,7 @@
       "webuiDefaultAccess": "Tiek izmantots, ja projektam nav pielāgotas atļaujas.\n\nIzmanto tīmekļa tērzēšanās bez projektam specifiskas atļaujas.",
       "localServiceAccessNative": "Pilnas piekļuves čaulas komandas var sasniegt pakalpojumus šajā Mac ierīcē.\n\nAtļaut pilnas piekļuves čaulas komandām sasniegt pakalpojumus šajā Mac ierīcē.",
       "webuiDefaultAccessNative": "Noklusējums darbvirsmas tērzēšanām bez projekta atļaujām.\n\nIzmanto lokālajās tērzēšanās bez projektam specifiskas atļaujas.",
-      "transcription": "Vispirms transkribēt audio; tērzēšanas platformas koplieto šos iestatījumus.\n\nTranskribēt mikrofona ievadi pirms tās nosūtīšanas. Tērzēšanas kanālu balss ziņojumi izmanto tos pašus iestatījumus.",
+      "transcription": "Transkribēt tikai tērzēšanas kanālos saņemtos balss ziņojumus.",
       "transcriptionProviderStatus": "API atslēgas tiek glabātas sadaļā Sniedzēji.\n\nAPI atslēgas paliek pie sniedzējiem, nevis transkripcijas iestatījumos.",
       "transcriptionModel": "Izmantojiet noklusējumu vai ievadiet nepieciešamo modeļa ID.\n\nSaglabājiet noklusējuma modeli, ja vien jūsu sniedzējs nepieprasa konkrētu modeļa ID.",
       "transcriptionLanguage": "Valodas kods, piemēram, zh vai en.\n\nNeobligāts valodas kods, piemēram, en angļu valodai, zh ķīniešu valodai, ja japāņu valodai vai ko korejiešu valodai."
@@ -1047,7 +1065,6 @@
       "configImport": "Importēt mcp.json",
       "importConfig": "Importēt",
       "openDocs": "Atvērt dokumentāciju",
-      "test": "Pārbaudīt",
       "remove": "Noņemt",
       "enable": "Iespējot",
       "setup": "Savienot",
@@ -1125,7 +1142,7 @@
       "removeConfirmDescription": "Savienojums ar {{name}} tiks pārtraukts, un saglabātā MCP konfigurācija tiks dzēsta.",
       "saveAndReconnect": "Saglabāt un savienot vēlreiz",
       "unsavedToolsTitle": "Nesaglabātas rīku izmaiņas",
-      "unsavedToolsDescription": "Iespējoto rīku sarakstā ir nesaglabātas izmaiņas. Vai pirms turpināšanas tās saglabāt vai atmest?"
+      "unsavedToolsDescription": "Vai pirms turpināšanas saglabāt vai atmest izmaiņas?"
     },
     "values": {
       "light": "Gaišs",
@@ -1299,6 +1316,9 @@
     },
     "providers": {
       "manageProviders": "Pārvaldīt sniedzējus",
+      "remove": "Noņemt",
+      "removeConfirmTitle": "Noņemt {{provider}}?",
+      "removeConfirmDescription": "Saglabātais savienojums un piekļuves dati tiks dzēsti. Priekšiestatījumi paliks, bet to lietošanai būs jākonfigurē sniedzējs.",
       "configureProvider": "Konfigurēt {{provider}}",
       "parameterCount": "Ieraksti: {{count}}",
       "useProviderSettings": "Izmantot sniedzēja iestatījumus",
@@ -1377,9 +1397,6 @@
       "connectionSucceeded": "Savienots",
       "connectionSucceededModels": "Savienots (pieejami {{count}} modeļi)",
       "connectionFailed": "Savienojums neizdevās"
-    },
-    "legal": {
-      "thirdPartyBrands": "Produktu nosaukumi, logotipi un zīmoli pieder to attiecīgajiem īpašniekiem. Tie tiek izmantoti tikai identifikācijai un nenozīmē apstiprinājumu."
     },
     "image": {
       "imagesApiHint": "Izmanto OpenAI Images API šī savienojuma URL adresē. Pārbaudiet, vai galapunkts atbalsta attēlu ģenerēšanu.",
@@ -1740,7 +1757,6 @@
       "next": {
         "paused": "Atspējots",
         "pending": "Pašlaik darbojas",
-        "local": "Gaida trigeri",
         "none": "Nav nākamās izpildes"
       },
       "message": {
@@ -1822,6 +1838,8 @@
       "installedTab": "Instalētās",
       "discoverTab": "Tirgus",
       "customGroup": "Pielāgotās",
+      "projectGroup": "Projekta",
+      "sharedGroup": "Koplietotās",
       "builtinGroup": "Iebūvētās",
       "otherGroup": "Citas",
       "searchInstalled": "Meklēt instalētās prasmes",
@@ -1835,9 +1853,12 @@
       "statusDisabled": "Atspējota",
       "statusEnabled": "Iespējota",
       "statusNeedsSetup": "Nepieciešama iestatīšana",
+      "readOnly": "Tikai lasāms",
+      "copyName": "Kopēt nosaukumu",
+      "viewSource": "Skatīt SKILL.md",
       "showLess": "Rādīt mazāk",
       "showMore": "Rādīt vairāk",
-      "enabledControl": "Izmantot prasmi",
+      "enabledControl": "Iespējot prasmi",
       "enableSkill": "Iespējot {{name}}",
       "disableSkill": "Atspējot {{name}}",
       "updateFailed": "Neizdevās atjaunināt šo prasmi.",
@@ -1845,10 +1866,8 @@
       "deleteDescription": "Noņemt šo prasmi no pašreizējās darbvietas.",
       "deleteAction": "Dzēst",
       "deleteFailed": "Neizdevās dzēst šo prasmi.",
-      "deleteConfirmName": "Ievadiet {{name}}, lai apstiprinātu dzēšanu.",
       "deleteConfirmTitle": "Dzēst {{name}}?",
       "deleteConfirmDescription": "Dzēst prasmes failus no darbvietas. Šo darbību nevar atsaukt.",
-      "deleteConfirmAction": "Dzēst prasmi",
       "instructionsTitle": "Prasmes norādījumi",
       "setupRequired": "Nepieciešama iestatīšana",
       "setupDescription": "Instalējiet atkarības vārtejas resursdatorā, pēc tam pārbaudiet vēlreiz.\n\nInstalējiet trūkstošo atkarību ierīcē, kurā darbojas nanobot, pēc tam pārbaudiet vēlreiz.",
@@ -1884,6 +1903,8 @@
       "featured": "Prasmes",
       "empty": "Nav pieejamu prasmju",
       "sourceWorkspace": "Pielāgota",
+      "sourceProject": "Projekta",
+      "sourceShared": "Koplietota",
       "sourceBuiltin": "Iebūvēta",
       "openDetails": "Atvērt {{name}} detaļas",
       "loadingDetail": "Ielādē prasmes detaļas",
@@ -2181,25 +2202,6 @@
         "edit": "Rediģēt ziņojumu"
       },
       "attachImage": "Pievienot failus",
-      "tools": {
-        "voice": "Balss ievade"
-      },
-      "voice": {
-        "hint": "Atlasiet, lai diktētu, vai turiet nospiestu, lai ierakstītu.",
-        "stop": "Apturēt ierakstu",
-        "transcribing": "Transkribē",
-        "recordingStatus": "Ieraksta {{time}}"
-      },
-      "voiceErrors": {
-        "insecureContext": "Drošības dēļ Chrome un citi pārlūki bloķē piekļuvi mikrofonam attālās HTTP lapās. Lai izmantotu balss ievadi, atveriet šo WebUI caur HTTPS.",
-        "unsupported": "Balss ievade šajā pārlūkā netiek atbalstīta.",
-        "permission": "Atļaujiet piekļuvi mikrofonam adreses joslā un pēc tam mēģiniet vēlreiz.",
-        "notConfigured": "Vispirms konfigurējiet transkripcijas pakalpojumu sniedzēju.",
-        "tooLong": "Ieraksts ir pārāk garš.",
-        "tooShort": "Turiet nospiestu nedaudz ilgāk, lai ierakstītu balsi.",
-        "noDevice": "Lai ierakstītu, pievienojiet mikrofonu.",
-        "failed": "Neizdevās transkribēt audio."
-      },
       "slash": {
         "ariaLabel": "Slīpsvītras komandas",
         "navigateHint": "↑↓ Pārvietoties",
@@ -2612,6 +2614,9 @@
   "recovery": {
     "details": "Detaļas",
     "restart": "Vārteja restartējās pirms uzdevuma pabeigšanas",
+    "autoResumed_zero": "Vārteja restartējās un atsāka {{count}} uzdevumu",
+    "autoResumed_one": "Vārteja restartējās un atsāka {{count}} uzdevumu",
+    "autoResumed_other": "Vārteja restartējās un atsāka {{count}} uzdevumus",
     "uncertainTool": "Iespējams, rīks jau tika palaists",
     "interruptedAgain": "Uzdevums atkal tika pārtraukts",
     "actionFailed": "Mēģiniet atkopšanas darbību vēlreiz",
@@ -2658,7 +2663,6 @@
   },
   "fileActions": {
     "menu": "Faila darbības: {{name}}",
-    "title": "Faila darbības",
     "copyAbsolute": "Kopēt absolūto ceļu",
     "copyRelative": "Kopēt relatīvo ceļu",
     "copyReference": "Kopēt atsauci",
@@ -2805,7 +2809,11 @@
       "switchView": "Mainīt skatu",
       "switchProject": "Mainīt projektu",
       "switchSession": "Mainīt sesiju",
-      "archiveSession": "Arhivēt sesiju"
+      "archiveSession": "Arhivēt sesiju",
+      "windowControls": "Loga vadīklas",
+      "minimizeWindow": "Minimizēt",
+      "maximizeWindow": "Maksimizēt",
+      "restoreWindow": "Atjaunot"
     },
     "dialog": {
       "manual": "Ielīmēt ceļu",
@@ -2845,5 +2853,36 @@
       "cancel": "Atcelt",
       "switchDirectory": "Mainīt mapi"
     }
+  },
+  "mobileDevices": {
+    "section": "Pārī savienotās ierīces",
+    "emptyTitle": "Lietojiet nanobot tālrunī",
+    "connect": "Pievienot tālruni",
+    "add": "Pievienot ierīci",
+    "scan": "Skenējiet kodu ar nanobot tālrunī",
+    "qrAlt": "QR kods mobilās ierīces savienošanai pārī",
+    "deviceMeta": "{{platform}}, pēdējais savienojums: {{lastSeen}}",
+    "remove": "Noņemt",
+    "removeTitle": "Noņemt ierīci {{name}}?",
+    "removeDescription": "Ierīce tiks uzreiz atvienota. Lai to pievienotu no jauna, vēlreiz savienojiet to pārī.",
+    "removeFailed": "Neizdevās noņemt ierīci",
+    "paired": "Ierīce {{name}} savienota pārī",
+    "loadFailed": "Neizdevās ielādēt mobilās ierīces",
+    "pairFailed": "Neizdevās izveidot savienošanas pārī kodu",
+    "expired": "Šī koda derīguma termiņš ir beidzies",
+    "regenerate": "Jauns kods",
+    "copyCode": "Kopēt savienošanas pārī kodu",
+    "copied": "Nokopēts",
+    "copyFailed": "Neizdevās nokopēt savienošanas pārī kodu",
+    "copiedHint": "Arī pēc loga aizvēršanas kods der līdz termiņa beigām",
+    "invalidate": "Anulēt kodu",
+    "cancelFailed": "Neizdevās anulēt kodu",
+    "httpsRequired": "Atveriet tīmekļa saskarni, izmantojot privātu IP adresi lokālajā tīklā vai no tālruņa pieejamu HTTPS adresi.",
+    "lanWarning": "HTTP pārraida pieteikšanās datus un sarunas bez šifrēšanas. Turpiniet tikai uzticamā lokālajā tīklā.",
+    "lanContinue": "Turpināt ar HTTP",
+    "confirm": "Vai atļaut ierīcei {{name}} izveidot savienojumu?",
+    "access": "Atļaujiet piekļuvi tikai tālrunim, ar kuru tikko skenējāt kodu. Līdz noņemšanai tas varēs piekļūt sarunām, iestatījumiem un rīkiem.",
+    "allow": "Atļaut",
+    "decisionFailed": "Neizdevās savienot pārī. Skenējiet jaunu kodu."
   }
 }

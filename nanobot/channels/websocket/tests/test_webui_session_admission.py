@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from agent.session_helpers import make_agent_loop
@@ -338,6 +339,14 @@ async def test_session_admission_rejection_rollback_and_temporary_chat_generatio
         assert {row["key"] for row in await state.list_sessions()} == {retired.key}
         assert history.read(f"websocket:{chat_id}") == []
 
+        runtime.connection.sent.clear()
+        with patch.object(state, "fork", wraps=state.fork) as fork:
+            await runtime.frame("fork_chat", "", source_chat_id=chat_id, before_user_index=1, request_id="fork-temp")
+        assert runtime.connection.sent == [
+            {"event": "error", "detail": "invalid fork source or index", "request_id": "fork-temp"},
+        ]
+        fork.assert_not_called()
+
         queued = await runtime.message(chat_id, "discarded input")
         await runtime.channel.gateway.temporary_chats.discard(runtime.connection, chat_id)
         await runtime.execute(queued)
@@ -434,8 +443,16 @@ async def test_active_dialogues_follow_user_sends_not_replies(
     first = await runtime.message(chat_id, turn_id="first")
     deadline = now + 8 * 60 * 60_000
     now += 60_000
+    await runtime.sessions.state.update_metadata("websocket:child", {
+        "session_type": "subagent", "parent_session_key": first.session_key, "subagent_task": {"state": "running"},
+    }, create_if_missing=True)
     await runtime.execute(first)
     await runtime.deliver_outbound()
+    [active] = await runtime.active_dialogues()
+    assert active["key"] == first.session_key and active["running"]
+    await runtime.loop.subagents.cancel("child", first.session_key)
+    await runtime.deliver_outbound()
+    assert runtime.connection.sent[-1]["rows"] == [{**active, "running": False}]
     now += panel.INTERACTION_MS
     [row] = await runtime.active_dialogues()
     assert row["key"] == first.session_key and row["viewed_until_ms"] == deadline

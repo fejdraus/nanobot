@@ -415,19 +415,17 @@
       "deliveryFailed": "Không thể gửi mã ghép nối. Hãy kiểm tra quyền gửi tin nhắn của bot và nhật ký gateway, rồi gửi thêm một tin nhắn riêng để thử lại.",
       "deliverySending": "Đang gửi mã ghép nối đến cuộc trò chuyện. Nếu chưa nhận được, hãy gửi thêm một tin nhắn riêng cho bot để thử lại.",
       "title": "Ghép tài khoản",
-      "description": "Nhập mã ghép nhận được trong cuộc trò chuyện.",
+      "description": "Nhập mã ghép nối",
       "code": "Mã liên kết",
       "matched": "Đã khớp với {{channel}}. Đang kết nối",
-      "expiresInline": "Mã hết hạn {{expires}}.",
+      "expiresInline": "Hết hạn sau {{expires}}",
       "queueCount": "{{count}} đang chờ",
-      "noMatch": "Không có yêu cầu đang chờ nào khớp với mã này.",
+      "noMatch": "Mã không khớp",
       "deny": "Từ chối",
       "snooze": "Xử lý sau",
       "pendingBadge": "Chờ ghép nối ({{count}})",
-      "expiresSoon": "sớm",
+      "expiresSoon": "Sắp hết hạn",
       "codeExpired": "Mã ghép nối đã hết hạn.",
-      "expiresSeconds": "sau {{count}} giây",
-      "expiresMinutes": "sau {{count}} phút",
       "previousRequest": "Yêu cầu ghép nối trước",
       "nextRequest": "Yêu cầu ghép nối tiếp theo",
       "queuePosition": "{{current}} / {{total}}",
@@ -444,6 +442,28 @@
     "disconnectedToast": "Kết nối bị gián đoạn. Cuộc trò chuyện tạm thời được giữ ở chế độ chỉ đọc để bạn sao chép nội dung.",
     "disconnectedPlaceholder": "Kết nối bị gián đoạn. Hãy sao chép nội dung cần thiết hoặc đóng cuộc trò chuyện tạm thời này.",
     "closingToast": "Cuộc trò chuyện tạm thời sẽ được đóng"
+  },
+  "shortcuts": {
+    "title": "Phím tắt",
+    "commands": "Lệnh",
+    "search": "Tìm lệnh",
+    "empty": "Không có lệnh phù hợp",
+    "topic": "Chủ đề hiện tại",
+    "switch": "Chuyển chủ đề và ngăn",
+    "navigation": "Điều hướng",
+    "keyboard": "Nhập liệu và điều khiển",
+    "focus": "Quay lại ô nhập tin nhắn",
+    "copy": "Sao chép phản hồi gần nhất",
+    "edit": "Sửa tin nhắn gần nhất",
+    "previous": "Chủ đề trước",
+    "next": "Chủ đề tiếp theo",
+    "previousPane": "Ngăn trước",
+    "nextPane": "Ngăn tiếp theo",
+    "browse": "Duyệt chủ đề ở trang chủ",
+    "newline": "Xuống dòng",
+    "notices": "Chuyển đến thông báo",
+    "theme": "Đổi chế độ sáng hoặc tối",
+    "run": "Chạy"
   },
   "sidebar": {
     "newChat": "Chủ đề mới",
@@ -762,6 +782,7 @@
       "usage": "Mức dùng",
       "appearance": "Giao diện",
       "notifications": "Thông báo",
+      "devices": "Thiết bị",
       "models": "Mô hình",
       "providers": "Nhà cung cấp",
       "image": "Hình ảnh",
@@ -884,7 +905,6 @@
       "workspacePath": "Thư mục làm việc",
       "localServiceAccess": "Dịch vụ cục bộ",
       "webuiDefaultAccess": "Quyền mặc định",
-      "brandLogos": "Logo thương hiệu",
       "browserNotifications": "Thông báo trình duyệt",
       "notificationReplyPreview": "Hiển thị bản xem trước phản hồi",
       "notificationSound": "Âm báo hoàn thành",
@@ -897,8 +917,6 @@
       "transcriptionProviderStatus": "Trạng thái thiết lập",
       "transcriptionModel": "Mô hình chuyển giọng nói",
       "transcriptionLanguage": "Ngôn ngữ",
-      "voiceDuration": "Thời lượng tối đa (giây)",
-      "voiceUpload": "Kích thước tải lên tối đa (MB)",
       "streamingText": "Văn bản truyền trực tiếp"
     },
     "help": {
@@ -912,7 +930,7 @@
       "notificationSound": "Phát âm báo khi phản hồi kết thúc, kể cả khi trang ở nền.",
       "localServiceAccessNative": "Lệnh Shell có toàn quyền có thể kết nối dịch vụ trên Mac này.\n\nCho phép lệnh shell có quyền truy cập đầy đủ truy cập các dịch vụ trên máy Mac này.",
       "webuiDefaultAccessNative": "Mặc định cho trò chuyện máy tính chưa có quyền dự án.\n\nDùng cho cuộc trò chuyện trong ứng dụng khi dự án chưa có quyền riêng.",
-      "transcription": "Chuyển âm thanh thành văn bản trước; các nền tảng trò chuyện dùng chung thiết lập.\n\nChuyển giọng nói từ micrô thành văn bản trước khi gửi. Tin nhắn thoại từ các kênh chat cũng dùng cùng cài đặt.",
+      "transcription": "Chỉ chuyển tin nhắn thoại nhận được qua các kênh trò chuyện thành văn bản.",
       "transcriptionProviderStatus": "Khóa API được lưu trong Nhà cung cấp.\n\nKhóa API nằm trong mục nhà cung cấp, không nằm trong cài đặt chuyển giọng nói.",
       "transcriptionModel": "Dùng mặc định hoặc nhập ID mô hình cần thiết.\n\nDùng mô hình mặc định, trừ khi nhà cung cấp yêu cầu một ID mô hình cụ thể.",
       "transcriptionLanguage": "Mã ngôn ngữ, như zh hoặc en.\n\nMã ngôn ngữ ISO-639 tùy chọn, như en, zh, ja hoặc ko. Để trống để tự động nhận diện ngôn ngữ."
@@ -1089,6 +1107,9 @@
     },
     "providers": {
       "manageProviders": "Quản lý nhà cung cấp",
+      "remove": "Gỡ",
+      "removeConfirmTitle": "Gỡ {{provider}}?",
+      "removeConfirmDescription": "Kết nối và thông tin xác thực đã lưu sẽ bị xóa. Các cấu hình đặt trước vẫn được giữ lại nhưng cần thiết lập nhà cung cấp để sử dụng.",
       "configureProvider": "Cấu hình {{provider}}",
       "parameterCount": "{{count}} mục",
       "useProviderSettings": "Dùng thiết lập nhà cung cấp",
@@ -1317,7 +1338,6 @@
       "configImport": "Nhập mcp.json",
       "importConfig": "Nhập",
       "openDocs": "Mở tài liệu",
-      "test": "Kiểm tra",
       "remove": "Xóa",
       "enable": "Bật",
       "setup": "Kết nối",
@@ -1395,7 +1415,7 @@
       "removeConfirmDescription": "Thao tác này sẽ ngắt kết nối {{name}} và xóa cấu hình MCP đã lưu.",
       "saveAndReconnect": "Lưu & kết nối lại",
       "unsavedToolsTitle": "Thay đổi công cụ chưa được lưu",
-      "unsavedToolsDescription": "Bạn có thay đổi chưa lưu đối với các công cụ đã bật. Lưu trước khi tiếp tục hay hủy bỏ?"
+      "unsavedToolsDescription": "Lưu hay hủy các thay đổi trước khi tiếp tục?"
     },
     "observability": {
       "title": "Theo dõi chạy",
@@ -1403,9 +1423,6 @@
       "environment": "Đặt LANGFUSE_SECRET_KEY và LANGFUSE_PUBLIC_KEY rồi khởi động lại nanobot.",
       "allow": "Cho phép theo dõi bằng Langfuse",
       "install": "Cài gói hỗ trợ theo dõi"
-    },
-    "legal": {
-      "thirdPartyBrands": "Tên sản phẩm, logo và thương hiệu thuộc về chủ sở hữu tương ứng. Việc sử dụng chỉ nhằm nhận diện và không ngụ ý được xác nhận."
     },
     "apps": {
       "allTypes": "Tất cả",
@@ -1740,7 +1757,6 @@
       "next": {
         "paused": "Đã tắt",
         "pending": "Đang chạy",
-        "local": "Đang chờ kích hoạt",
         "none": "Không có lần chạy tiếp theo"
       },
       "message": {
@@ -1822,6 +1838,8 @@
       "installedTab": "Đã cài đặt",
       "discoverTab": "Chợ kỹ năng",
       "customGroup": "Tùy chỉnh",
+      "projectGroup": "Dự án",
+      "sharedGroup": "Dùng chung",
       "builtinGroup": "Tích hợp sẵn",
       "otherGroup": "Khác",
       "searchInstalled": "Tìm kỹ năng đã cài đặt",
@@ -1835,9 +1853,12 @@
       "statusDisabled": "Đã tắt",
       "statusEnabled": "Đã bật",
       "statusNeedsSetup": "Cần thiết lập",
+      "readOnly": "Chỉ đọc",
+      "copyName": "Sao chép tên",
+      "viewSource": "Xem SKILL.md",
       "showLess": "Thu gọn",
       "showMore": "Hiển thị thêm",
-      "enabledControl": "Dùng kỹ năng",
+      "enabledControl": "Bật kỹ năng",
       "enableSkill": "Bật {{name}}",
       "disableSkill": "Tắt {{name}}",
       "updateFailed": "Không thể cập nhật kỹ năng này.",
@@ -1845,10 +1866,8 @@
       "deleteDescription": "Xóa kỹ năng này khỏi vùng làm việc hiện tại.",
       "deleteAction": "Xóa",
       "deleteFailed": "Không thể xóa kỹ năng này.",
-      "deleteConfirmName": "Nhập {{name}} để xác nhận xóa.",
       "deleteConfirmTitle": "Xóa {{name}}?",
       "deleteConfirmDescription": "Xóa tệp kỹ năng khỏi vùng làm việc. Không thể hoàn tác.",
-      "deleteConfirmAction": "Xóa kỹ năng",
       "instructionsTitle": "Hướng dẫn kỹ năng",
       "setupRequired": "Cần thiết lập",
       "setupDescription": "Cài gói phụ thuộc trên máy gateway rồi kiểm tra lại.\n\nCài các gói còn thiếu trên máy chạy nanobot rồi kiểm tra lại.",
@@ -1884,6 +1903,8 @@
       "featured": "Kỹ năng",
       "empty": "Không có kỹ năng nào khả dụng",
       "sourceWorkspace": "Tùy chỉnh",
+      "sourceProject": "Dự án",
+      "sourceShared": "Dùng chung",
       "sourceBuiltin": "Tích hợp",
       "openDetails": "Mở chi tiết {{name}}",
       "loadingDetail": "Đang tải chi tiết kỹ năng",
@@ -2180,25 +2201,6 @@
         "edit": "Sửa tin nhắn"
       },
       "attachImage": "Đính kèm tệp",
-      "tools": {
-        "voice": "Nhập bằng giọng nói"
-      },
-      "voice": {
-        "hint": "Chọn để đọc lời, hoặc giữ để ghi âm.",
-        "stop": "Dừng ghi âm",
-        "transcribing": "Đang chép lời",
-        "recordingStatus": "Đang ghi {{time}}"
-      },
-      "voiceErrors": {
-        "insecureContext": "Vì lý do bảo mật, Chrome và các trình duyệt khác chặn quyền truy cập micrô trên các trang HTTP từ xa. Mở WebUI này qua HTTPS để dùng tính năng nhập bằng giọng nói.",
-        "unsupported": "Trình duyệt này không hỗ trợ nhập bằng giọng nói.",
-        "permission": "Cho phép micrô trong thanh địa chỉ rồi thử lại.",
-        "notConfigured": "Hãy cấu hình nhà cung cấp chép lời trước.",
-        "tooLong": "Bản ghi âm quá dài.",
-        "tooShort": "Giữ lâu hơn một chút để ghi âm giọng nói.",
-        "noDevice": "Kết nối micrô để ghi âm.",
-        "failed": "Không thể chép lời âm thanh."
-      },
       "slash": {
         "ariaLabel": "Lệnh slash",
         "navigateHint": "↑↓ Chọn",
@@ -2603,6 +2605,8 @@
   "recovery": {
     "details": "Chi tiết",
     "restart": "Cổng kết nối đã khởi động lại trước khi tác vụ hoàn tất",
+    "autoResumed_one": "Cổng kết nối đã khởi động lại và tự động tiếp tục {{count}} tác vụ",
+    "autoResumed_other": "Cổng kết nối đã khởi động lại và tự động tiếp tục {{count}} tác vụ",
     "uncertainTool": "Công cụ có thể đã chạy",
     "interruptedAgain": "Tác vụ lại bị gián đoạn",
     "actionFailed": "Hãy thử khôi phục lại",
@@ -2649,7 +2653,6 @@
   },
   "fileActions": {
     "menu": "Thao tác tệp {{name}}",
-    "title": "Thao tác tệp",
     "copyAbsolute": "Sao chép đường dẫn tuyệt đối",
     "copyRelative": "Sao chép đường dẫn tương đối",
     "copyReference": "Sao chép tham chiếu",
@@ -2795,7 +2798,11 @@
       "switchView": "Chuyển chế độ xem",
       "switchProject": "Chuyển dự án",
       "switchSession": "Chuyển phiên",
-      "archiveSession": "Lưu trữ phiên"
+      "archiveSession": "Lưu trữ phiên",
+      "windowControls": "Điều khiển cửa sổ",
+      "minimizeWindow": "Thu nhỏ",
+      "maximizeWindow": "Phóng to",
+      "restoreWindow": "Khôi phục"
     },
     "dialog": {
       "manual": "Dán đường dẫn",
@@ -2835,5 +2842,36 @@
       "cancel": "Hủy",
       "switchDirectory": "Đổi thư mục"
     }
+  },
+  "mobileDevices": {
+    "section": "Thiết bị đã ghép nối",
+    "emptyTitle": "Dùng nanobot trên điện thoại",
+    "connect": "Kết nối điện thoại",
+    "add": "Thêm thiết bị",
+    "scan": "Quét bằng nanobot trên điện thoại",
+    "qrAlt": "Mã QR ghép nối di động",
+    "deviceMeta": "{{platform}}, kết nối lần cuối: {{lastSeen}}",
+    "remove": "Xóa",
+    "removeTitle": "Xóa {{name}}?",
+    "removeDescription": "Thiết bị này sẽ ngắt kết nối ngay. Để kết nối lại, bạn cần ghép nối lại.",
+    "removeFailed": "Không thể xóa thiết bị",
+    "paired": "Đã ghép nối với {{name}}",
+    "loadFailed": "Không thể tải danh sách thiết bị di động",
+    "pairFailed": "Không thể tạo mã ghép nối",
+    "expired": "Mã này đã hết hạn",
+    "regenerate": "Mã mới",
+    "copyCode": "Sao chép mã ghép nối",
+    "copied": "Đã sao chép",
+    "copyFailed": "Không thể sao chép mã ghép nối",
+    "copiedHint": "Sau khi đóng, mã vẫn dùng được đến khi hết hạn",
+    "invalidate": "Hủy mã",
+    "cancelFailed": "Không thể hủy mã",
+    "httpsRequired": "Mở WebUI bằng địa chỉ IP riêng trong mạng LAN hoặc địa chỉ HTTPS mà điện thoại có thể truy cập.",
+    "lanWarning": "HTTP gửi thông tin đăng nhập và nội dung trò chuyện mà không mã hóa. Chỉ tiếp tục khi dùng mạng LAN đáng tin cậy.",
+    "lanContinue": "Tiếp tục qua HTTP",
+    "confirm": "Cho phép {{name}} kết nối?",
+    "access": "Chỉ cho phép điện thoại bạn vừa dùng để quét mã. Điện thoại có thể truy cập cuộc trò chuyện, cài đặt và công cụ cho đến khi bạn xóa thiết bị.",
+    "allow": "Cho phép",
+    "decisionFailed": "Không thể ghép nối. Hãy quét mã mới."
   }
 }

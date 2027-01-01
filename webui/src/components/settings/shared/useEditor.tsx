@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
+import { compactModalFooter } from "@/components/ui/layer-parts";
+import { useUnsavedDialogGuard } from "./useUnsavedDialogGuard";
 
 export type EditorOptions = {
   value: string;
@@ -43,7 +45,9 @@ export function useEditor<T extends HTMLInputElement | HTMLTextAreaElement>(
       setSaving(false);
     }
   }
-  const guard = (event: Event) => { if (saving) event.preventDefault(); };
+  const dirty = draft !== options.value;
+  const dismissGuard = useUnsavedDialogGuard({ dirty, busy: saving, onDiscard: close });
+  const guard = (event: Event) => { dismissGuard.guardEvent(event); };
   const content = {
     showCloseButton: !saving,
     onOpenAutoFocus(event: Event) {
@@ -57,13 +61,17 @@ export function useEditor<T extends HTMLInputElement | HTMLTextAreaElement>(
   const invalid = { "aria-invalid": Boolean(error), "aria-describedby": error ? errorId : undefined };
   const alert = error && <p id={errorId} role="alert" className="break-words text-[13px] text-destructive">{error}</p>;
   const footer = (submit = false) => (
-    <DialogFooter>
-      <Button type="button" variant="outline" disabled={saving} onClick={close}>{t("settings.actions.cancel")}</Button>
+    <DialogFooter className={compactModalFooter}>
+      <Button type="button" variant="ghost" disabled={saving} onClick={close}>{t("settings.actions.cancel")}</Button>
       <Button type={submit ? "submit" : "button"} disabled={saving || (submit && options.disabled)}
         onClick={submit ? undefined : () => void save()}>
         {saving ? t("settings.actions.saving") : options.saveLabel ?? t("settings.actions.save")}
       </Button>
     </DialogFooter>
   );
-  return { t, input, field, save, content, invalid, alert, footer };
+  return {
+    t, input, field, save, content, invalid, alert, footer,
+    requestClose: dismissGuard.requestDismiss,
+    confirmation: dismissGuard.confirmation,
+  };
 }

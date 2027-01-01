@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AutomationDeletionProvider } from "@/components/AutomationDeletion";
 import { BrowserNotifications, useBrowserNotificationLifecycle } from "@/components/BrowserNotifications";
@@ -10,6 +10,7 @@ import { LazyRemoteConnectionsPage } from "@/components/remote/LazyRemoteConnect
 import { RemoteInstances } from "@/components/remote/RemoteInstances";
 import { useRemoteConnections } from "@/components/remote/remote-context";
 import { WorkspaceTopBar } from "@/components/session/WorkspaceTopBar";
+import { DesktopWindowChrome } from "@/components/shell/DesktopWindowControls";
 import { useChatCreation } from "@/components/shell/useChatCreation";
 import { useGatewayRestart } from "@/components/shell/useGatewayRestart";
 import { useOverview } from "@/components/shell/useOverview";
@@ -35,6 +36,7 @@ import { useLocalGateway } from "@/hooks/useLocalGateway";
 import { useReadingTypography } from "@/hooks/useReadingTypography";
 import { useReconnectRuns } from "@/hooks/useReconnectRuns";
 import { useSkills } from "@/hooks/useSkills";
+import { WorkspaceCommands } from "@/hooks/useWorkspaceCommand";
 import { ThemeProvider, useTheme } from "@/hooks/useTheme";
 import { ThreadVisibilityContext } from "@/hooks/useThreadVisibility";
 import type { ComposerDraftStore } from "@/lib/composer-draft";
@@ -49,7 +51,7 @@ import { BackgroundProvider } from "@/providers/BackgroundProvider";
 import { ClientProvider, useClient } from "@/providers/ClientProvider";
 import { useUpdateFlow } from "@/providers/UpdateFlowProvider";
 import { useVersionCheck } from "@/providers/VersionCheckProvider";
-import { readShellRoute, type ShellRoute } from "@/shell-route";
+import { defaultShellRoute, readShellRoute, type ShellRoute } from "@/shell-route";
 
 const AuthForm = lazyNamed(() => import("@/components/shell/AuthForm"), m => m.AuthForm);
 export const preloadAuthForm = () => AuthForm.preload();
@@ -86,18 +88,17 @@ export default function App() {
   const { t } = useTranslation();
   const { state, bootstrapWithSecret, retryBootstrap, openAuth, changeModelName, logout, restartEngine } = useLocalGateway(prefetchChat);
 
+  let content: ReactNode;
   if (state.status === "loading") {
-    return <StartupShell />;
-  }
-  if (state.status === "auth") {
-    return (
+    content = <StartupShell />;
+  } else if (state.status === "auth") {
+    content = (
       <Suspense fallback={<StartupShell />}>
         <AuthForm onSecret={bootstrapWithSecret} sessionExpired={state.reason === "expired"} />
       </Suspense>
     );
-  }
-  if (state.status === "error") {
-    return (
+  } else if (state.status === "error") {
+    content = (
       <main className="flex h-full w-full items-center justify-center px-4 text-center">
         <div role="alert" className="flex max-w-md flex-col items-center gap-3">
           <p className="text-lg font-semibold">{t("app.error.title")}</p>
@@ -119,29 +120,36 @@ export default function App() {
         </div>
       </main>
     );
+  } else {
+    content = (
+      <ClientProvider
+        key={state.generation}
+        client={state.client}
+        token={state.token}
+        modelName={state.modelName}
+        ingressLimits={state.ingressLimits}
+        webuiCapabilities={state.webuiCapabilities}
+        allowUpdateFlow={state.runtimeSurface !== "native"}
+      >
+        <BrowserNotifications client={state.client} />
+        <QueuedGuidanceContext.Provider value={state.queue}>
+          <BackgroundProvider><RemoteInstances><ToastProvider><AutomationDeletionProvider><Shell
+            runtimeSurface={state.runtimeSurface}
+            draftStore={state.draftStore}
+            onModelNameChange={changeModelName}
+            onLogout={logout}
+            onNativeEngineRestart={restartEngine}
+          /></AutomationDeletionProvider></ToastProvider></RemoteInstances></BackgroundProvider>
+        </QueuedGuidanceContext.Provider>
+      </ClientProvider>
+    );
   }
 
   return (
-    <ClientProvider
-      key={state.generation}
-      client={state.client}
-      token={state.token}
-      modelName={state.modelName}
-      ingressLimits={state.ingressLimits}
-      webuiCapabilities={state.webuiCapabilities}
-      allowUpdateFlow={state.runtimeSurface !== "native"}
-    >
-      <BrowserNotifications client={state.client} />
-      <QueuedGuidanceContext.Provider value={state.queue}>
-        <BackgroundProvider><RemoteInstances><ToastProvider><AutomationDeletionProvider><Shell
-          runtimeSurface={state.runtimeSurface}
-          draftStore={state.draftStore}
-          onModelNameChange={changeModelName}
-          onLogout={logout}
-          onNativeEngineRestart={restartEngine}
-        /></AutomationDeletionProvider></ToastProvider></RemoteInstances></BackgroundProvider>
-      </QueuedGuidanceContext.Provider>
-    </ClientProvider>
+    <>
+      {content}
+      <DesktopWindowChrome fallbackDrag={state.status === "auth" || state.status === "error"} />
+    </>
   );
 }
 
@@ -169,7 +177,7 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
   const overview = useOverview(catalog, nav, temporary, panes, overlay, feed);
   const deletion = useSessionDeletion(catalog, nav, temporary, panes, overview);
   const rename = useShellRename(catalog);
-  const shortcuts = useShellShortcuts(nav, overview.shared.onNewChat, overview.onOpenOverview);
+  const shortcuts = useShellShortcuts(nav, overview.shared.onNewChat, overview.onOpenOverview, toggle);
   const { source: { loading, error, refresh }, topicSessions } = catalog;
   const { route: { view, activeKey, settingsSection, settingsFocus }, chatKey, localActive,
     managing, localVisible, chatVisible, workspaceVisible, onBackToChat, openSettings } = nav;
@@ -285,6 +293,7 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
         if (!nav.workspace) return;
         nav.setTemporaryEnabled(enabled);
         nav.setWorkspaceError(null);
+        if (enabled && nav.route.view === "overview") nav.navigate(defaultShellRoute());
       },
       heroScrollToTopSignal: overview.overview.request.id,
       heroBelowComposer: hero,
@@ -292,6 +301,7 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
     return (
       <ThreadShell
         {...mode}
+        commandScope={visible ? shortcuts.bind : null}
         {...topics}
         {...temporary.caches}
         {...creation.firstMessage}
@@ -335,9 +345,11 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
       <ChannelPairingProvider>
         <StarPrompt ready={localVisible && !loading && !catalog.sidebar.loading} />
         <div data-workspace-shell="" className={cn("relative flex h-full w-full flex-col overflow-hidden", hostChromeInset && "host-window-shell")}>
+          <WorkspaceCommands.Provider value={shortcuts.bind}>
           <WorkspaceTopBar
             {...common}
-            {...shortcuts}
+            {...shortcuts.topBar}
+            onTogglePin={catalog.onTogglePin}
             view={managing ? "remote" : view}
             activeSettingsSection={settingsSection}
             activeDialogues={overview.activeDialogues}
@@ -355,12 +367,12 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
             onTogglePinActiveDialogue={feed.togglePin}
             onDetachPane={actions.workbench.onDetachPane}
             onArchiveSession={(key, archive) => deletion.onArchiveMany([key], archive)}
-            onDismissNewChat={overview.onDismissNewChat}
             onOverviewIntent={() => void MissionControlView.preload()}
             onToggleTheme={toggle}
             onThreadActionsHostChange={setActionsHost}
             onGoalHostChange={setGoalHost}
           />
+          </WorkspaceCommands.Provider>
           {localActive ? <GatewayOfflineBanner client={client} /> : null}
           <div className="relative flex min-h-0 flex-1 w-full overflow-hidden">
             {nav.searchOpen || searchPresent ? (
@@ -369,9 +381,14 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
                   {...overview.search}
                   getToken={getToken}
                   open={nav.searchOpen}
+                  mode={nav.searchMode}
+                  onModeChange={nav.openSearch}
+                  commands={shortcuts.commands}
+                  topicTitle={workspaceVisible && session ? headerTitle : undefined}
                   onPresenceChange={setSearchPresent}
                   onOpenChange={nav.setSearchOpen}
                   sessions={topicSessions}
+                  temporarySessions={temporary.sessions}
                   loading={loading}
                   messageCache={temporary.caches.messageCache}
                   onSelect={(key, target) => {
@@ -388,7 +405,7 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
                 aria-hidden={managing || undefined} {...(managing ? { inert: "" } : {})}>
                 {nav.pendingLanding && (loading || error === null) && localVisible ? <StartupShell embedded surface="overview" /> : null}
                 {nav.mounted && <div className={cn("absolute inset-0 flex flex-col", !nav.workspace && "hidden")}>
-                  <ThreadVisibilityContext.Provider key={overview.blankRevision} value={workspaceVisible}>
+                  <ThreadVisibilityContext.Provider value={workspaceVisible}>
                     <Suspense fallback={<StartupShell embedded surface={view === "overview" ? "overview" : "chat"} existingChat={Boolean(chatKey)} />}>
                       {showProgress && (
                         <ThreadToastViewport>
@@ -428,6 +445,8 @@ function Shell({ draftStore, runtimeSurface, onModelNameChange, onLogout, onNati
                         onModelNameChange={onModelNameChange}
                         onSettingsChange={setSettingsSnapshot}
                         skills={skills}
+                        projectPath={overlay.activeWorkspaceScope?.project_path}
+                        sessionKey={session?.kind === "channel" || currentTemp ? undefined : session?.key}
                         skillsLoading={skillsLoading}
                         skillsError={skillsError}
                         onStartAutomationChat={onStartAutomationChat}

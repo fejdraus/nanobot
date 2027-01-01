@@ -72,6 +72,13 @@ def _compute_next_run(schedule: CronSchedule, now_ms: int) -> int | None:
     return None
 
 
+def _first_run_for_schedule(schedule: CronSchedule, now_ms: int) -> int | None:
+    next_run = _compute_next_run(schedule, now_ms)
+    if schedule.kind == "cron" and next_run is None:
+        raise ValueError(f"cron expression '{schedule.expr}' has no next run")
+    return next_run
+
+
 def _resume_next_run(schedule: CronSchedule, persisted_ms: int | None, now_ms: int) -> int | None:
     if (
         schedule.kind == "every"
@@ -145,18 +152,16 @@ def _persistable_origin_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     return snapshot
 
 
-def _normalize_agent_turn_job(job: CronJob) -> bool:
+def _normalize_agent_turn_job(job: CronJob) -> None:
     payload = job.payload
-    origin_metadata = _persistable_origin_metadata(payload.origin_metadata)
-    changed = origin_metadata != payload.origin_metadata
-    payload.origin_metadata = origin_metadata
+    payload.origin_metadata = _persistable_origin_metadata(payload.origin_metadata)
 
     if payload.kind != "agent_turn" or not _has_legacy_delivery_context(payload):
-        return changed
+        return
 
     if not payload.channel or not payload.to:
         _disable_malformed_legacy_job(job)
-        return True
+        return
 
     payload.session_key = _legacy_session_key(payload)
     payload.origin_channel = payload.origin_channel or payload.channel
@@ -170,7 +175,6 @@ def _normalize_agent_turn_job(job: CronJob) -> bool:
     payload.channel_meta = {}
     job.updated_at_ms = max(job.updated_at_ms, _now_ms())
     logger.info("Cron: migrated legacy job '{}' ({}) to session-bound payload", job.name, job.id)
-    return True
 
 
 class CronService:
@@ -388,15 +392,14 @@ class CronService:
                     self._write_serialized, self._serialize_store(self._store), generation=self._revision,
                 ))
 
-    def _write_serialized(self, content: str, *, generation: int | None = None) -> bool:
+    def _write_serialized(self, content: str, *, generation: int | None = None) -> None:
         with self._io_lock:
             if generation is not None and generation <= self._written:
-                return False
+                return
             self.store_path.parent.mkdir(parents=True, exist_ok=True)
             self._atomic_write(self.store_path, content)
             if generation is not None:
                 self._written = generation
-            return True
 
     def _write_store(self, store: CronStore) -> None:
         self._write_serialized(self._serialize_store(store))
@@ -467,10 +470,10 @@ class CronService:
     def _can_run(self, job: CronJob) -> bool:
         return not self.is_running(job.id) and self._enabled(job)
 
-    def _enabled(self, job: CronJob, *, force: bool = False) -> bool:
+    def _enabled(self, job: CronJob) -> bool:
         if job.payload.kind == "system_event" and job.id in self._suspended_system_jobs:
             return False
-        return job.enabled or force
+        return job.enabled
 
     def _recompute_next_runs(self) -> None:
         if not self._store:
@@ -667,7 +670,9 @@ class CronService:
                 job.enabled = False
                 job.state.next_run_at_ms = None
         else:
-            job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms())
+            job.state.next_run_at_ms = (
+                _compute_next_run(job.schedule, _now_ms()) if job.enabled else None
+            )
 
     def _append_action(
         self,
@@ -815,7 +820,7 @@ class CronService:
                 origin_chat_id=origin_chat_id,
                 origin_metadata=origin_metadata or {},
             ),
-            state=CronJobState(next_run_at_ms=_compute_next_run(schedule, now)),
+            state=CronJobState(next_run_at_ms=_first_run_for_schedule(schedule, now)),
             created_at_ms=now,
             updated_at_ms=now,
             delete_after_run=delete_after_run,
@@ -926,10 +931,11 @@ class CronService:
         if job.payload.kind == "system_event":
             return "protected"
 
-        schedule_changed = schedule is not None and schedule != job.schedule
+        next_run = job.state.next_run_at_ms
         if schedule is not None:
             _validate_schedule_for_add(schedule)
-            if schedule_changed:
+            if schedule != job.schedule:
+                next_run = _first_run_for_schedule(schedule, _now_ms())
                 job.schedule = replace(schedule)
         if name is not None:
             job.name = name
@@ -947,10 +953,7 @@ class CronService:
         self._enforce_agent_binding(job)
 
         job.updated_at_ms = _now_ms()
-        if not job.enabled:
-            job.state.next_run_at_ms = None
-        elif schedule_changed:
-            job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms())
+        job.state.next_run_at_ms = next_run if job.enabled else None
 
         if self._should_persist_store():
             self._save_store()

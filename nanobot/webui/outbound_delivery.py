@@ -15,7 +15,6 @@ from nanobot.bus.events import (
     INBOUND_META_MODEL_CONTROL,
     INBOUND_META_TRIGGER_CONTROL,
     INBOUND_META_USER_SHELL,
-    OUTBOUND_META_AGENT_UI,
     OutboundMessage,
 )
 from nanobot.bus.outbound_events import (
@@ -64,6 +63,7 @@ from nanobot.webui.outbound_wire import (
     GoalStatusWirePayload,
     MessageWirePayload,
     NotificationProjection,
+    PairingChange,
     RuntimeModelWirePayload,
     SessionUpdatedWirePayload,
     StreamWirePayload,
@@ -200,6 +200,11 @@ class WebUIOutboundDelivery:
             await bus.publish_event(event, channel=channel, chat_id="*")
 
         return bus.subscribe(queue_changed, PairingChanged)
+
+    async def pairing_changed(self, event: PairingChange) -> None:
+        await self._fanout(
+            self._transport.webui_recipients("authenticated_webui"), {"event": event}, label=f" {event} ",
+        )
 
     def _persists_transcript(self, chat_id: str) -> bool:
         return channel_session_key(chat_id) is None and self._temporary_chats.should_persist_transcript(chat_id)
@@ -416,11 +421,7 @@ class WebUIOutboundDelivery:
             )
             return
         if isinstance(event, PairingChanged):
-            await self._fanout(
-                self._transport.webui_recipients("authenticated_webui"),
-                {"event": "pairing_changed"},
-                label=" pairing_changed ",
-            )
+            await self.pairing_changed("pairing_changed")
             return
         if isinstance(event, RetryWaitEvent):
             return
@@ -569,17 +570,17 @@ class WebUIOutboundDelivery:
         metadata: dict[str, Any] | None,
         phase: str,
         include_source: bool = False,
-    ) -> bool:
+    ) -> None:
         if not self._persists_transcript(chat_id):
             self._transcripts.prepare_event(
                 chat_id, event, metadata=metadata, phase=phase, include_source=include_source,
             )
-            return True
+            return
         persisted = await self._transcripts.prepare_and_append_stream_event(
             chat_id, event, completed_text=completed_text, metadata=metadata,
             phase=phase, include_source=include_source,
         )
-        return self._retain_turn_on_transcript_failure(
+        self._retain_turn_on_transcript_failure(
             chat_id, persisted=persisted, metadata=metadata, phase=phase,
         )
 
@@ -627,9 +628,6 @@ class WebUIOutboundDelivery:
                 msg.chat_id, payload["tool_events"], msg.metadata,
                 persistent=self._persists_transcript(msg.chat_id),
             )
-        agent_ui = msg.metadata.get(OUTBOUND_META_AGENT_UI)
-        if agent_ui is not None:
-            payload["agent_ui"] = agent_ui
         if progress:
             payload["kind"] = "tool_hint" if progress.tool_hint else "progress"
         return dict(payload)

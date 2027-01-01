@@ -20,7 +20,6 @@ from loguru import logger
 from nanobot.agent import context as agent_context
 from nanobot.agent import model_presets as preset_helpers
 from nanobot.agent.autocompact import AutoCompact
-from nanobot.agent.automation_turns import AutomationTurnCoordinator, AutomationTurnError
 from nanobot.agent.context import ContextBuilder, PersistedPromptContextResolver, TranscriptInput
 from nanobot.agent.context_governance import (
     ContextGovernanceConfig,
@@ -127,7 +126,6 @@ from nanobot.session.summary import (
     SessionSummary,
     SessionSummaryCheckpoint,
 )
-from nanobot.triggers.local_session_turns import local_trigger, local_trigger_history
 from nanobot.utils.cancellation import shield_and_drain, task_is_cancelling
 from nanobot.utils.document import reference_non_image_attachments
 from nanobot.utils.llm_runtime import LLMRuntime
@@ -298,7 +296,6 @@ class AgentLoop:
             bus.admission, self._get_session_lock, self._start_session_worker, self._prepare_followup,
         )
         self._preserve_inflight_turns_on_shutdown = False
-        self._automation_turns = AutomationTurnCoordinator(enqueue=self._enqueue_session_message)
         self.subagents = SubagentService(
             bus=bus,
             sessions=self.sessions,
@@ -517,7 +514,6 @@ class AgentLoop:
         return (
             msg.is_user_input
             and msg.channel != "system"
-            and not local_trigger(msg.metadata)
             and not turn_continuation.internal_continuation_inbound(msg.metadata)
         )
 
@@ -562,22 +558,6 @@ class AgentLoop:
             session_key, session.metadata, generation=session.generation,
         )
 
-    def _remember_session_route(
-        self,
-        session: Session,
-        msg: InboundMessage,
-        *,
-        delivery: TurnDelivery,
-        is_user_turn: bool,
-    ) -> None:
-        if (
-            not is_user_turn
-            or msg.channel in {"cli", "system"}
-            or local_trigger(msg.metadata)
-        ):
-            return
-        delivery.remember_session_route(session.metadata)
-
     async def run(self) -> None:
         self._running = True
         try:
@@ -608,13 +588,16 @@ class AgentLoop:
                     except SessionExecutionClosedError:
                         break
                     except (SessionOperationQueueFullError, SessionConflictError, ExecutionControlError) as exc:
-                        key = msg.session_key
-                        logger.warning("Session input rejected for {}: {}", key, exc)
-                        if msg.is_user_input:
-                            delivery = self.turn_delivery_factory.unrouted(msg, key)
-                            await delivery.fail(exc, publish_completion=key not in self._pending_queues)
+                        logger.warning("Session input rejected for {}: {}", msg.session_key, exc)
+                        await self._fail_input(msg, exc)
         finally:
             await self.aclose()
+
+    async def _fail_input(self, msg: InboundMessage, exc: Exception) -> None:
+        if msg.is_user_input:
+            key = msg.session_key
+            delivery = self.turn_delivery_factory.unrouted(msg, key)
+            await delivery.fail(exc, publish_completion=key not in self._pending_queues)
 
     async def _dispatch_inbound(self, msg: InboundMessage) -> None:
         raw = command_text(msg)
@@ -683,9 +666,20 @@ class AgentLoop:
                 msg=msg, session=None, key=msg.session_key, raw=raw, loop=self,
                 is_user_turn=self._is_user_turn(msg),
             )
-            result = await dispatch_fn(ctx)
-            if isinstance(result, CommandExpansion):
-                result = await self._prepare_command_expansion(ctx, result)
+            try:
+                result = await dispatch_fn(ctx)
+                if isinstance(result, CommandExpansion):
+                    result = await self._prepare_command_expansion(ctx, result)
+            except (
+                SessionExecutionClosedError, SessionOperationQueueFullError,
+                SessionConflictError, ExecutionControlError,
+            ):
+                raise
+            except Exception as exc:
+                log_content = self._should_log_content(self.sessions.state.peek_header(ctx.key))
+                logger.opt(exception=log_content).error("Inline command failed for session {}", ctx.key)
+                await self._fail_input(msg, exc)
+                return
             if isinstance(result, InboundMessage):
                 await self._enqueue_session_message(result)
             elif result is not None:
@@ -724,15 +718,6 @@ class AgentLoop:
         finally:
             self._idle_compact_check_running = False
 
-    async def submit_automation_turn(self, msg: InboundMessage) -> OutboundMessage | None:
-        return await self._automation_turns.submit(msg)
-
-    def pending_automations_for_session(self, session_key: str) -> set[tuple[str, str]]:
-        inbox = self._pending_queues.get(session_key)
-        return self._automation_turns.pending_automations_for_session(
-            session_key, inbox.deferred if inbox is not None else (),
-        )
-
     def maintenance(self) -> AbstractContextManager[None]:
         return self.bus.admission.pause_if_idle(self._has_pending_work)
 
@@ -752,10 +737,7 @@ class AgentLoop:
         self._running = False
         logger.info("Agent loop stopping")
 
-    async def _prepare_followup(self, inbox: SessionInbox, msg: InboundMessage) -> InboundMessage | None:
-        if self._automation_turns.should_defer(msg):
-            inbox.defer(msg)
-            return None
+    async def _prepare_followup(self, msg: InboundMessage) -> InboundMessage:
         if not self._can_inject_message(msg):
             return msg
         followup_id = await self.sessions.state.queue_followup(msg.session_key, msg)
@@ -809,21 +791,17 @@ class AgentLoop:
     ) -> None:
         try:
             await self._pending_queues.wait_for_controls(session_key)
-            while self._pending_queues.get(session_key) is pending:
-                item = pending.next_turn()
-                if item is None:
-                    break
+            while self._pending_queues.get(session_key) is pending and not pending.empty():
+                item = pending.get_nowait()
                 log_content = True
                 try:
                     session = self.sessions.state.peek_header(session_key)
                     log_content = self._should_log_content(session)
                     await self._dispatch_one(item, pending)
                 except asyncio.CancelledError as exc:
-                    self._automation_turns.complete(item, error=exc)
                     self.subagents.complete_turn(item, error=exc)
                     raise
                 except Exception as exc:
-                    self._automation_turns.complete(item, error=exc)
                     self.subagents.complete_turn(item, error=exc)
                     logger.opt(exception=log_content).error(
                         "Session worker failed one message for {}; continuing FIFO",
@@ -842,16 +820,12 @@ class AgentLoop:
         error: asyncio.CancelledError,
     ) -> None:
         self._pending_queues.detach(session_key, pending)
-        for item in pending.drain():
-            self._automation_turns.complete(item, error=error)
+        while not pending.empty():
+            item = pending.get_nowait()
             self.subagents.complete_turn(item, error=error)
             if item.channel != "system" and self.commands.requires_session_queue(command_text(item)):
                 delivery = self.turn_delivery_factory.unrouted(item, session_key)
                 await delivery.complete(None, publish_completion=True)
-
-    def _notify_turn_rejected(self, msg: InboundMessage, reason: str) -> None:
-        self._automation_turns.complete(msg, error=AutomationTurnError(reason))
-        self.subagents.complete_turn(msg, error=reason)
 
     @staticmethod
     def _is_stale_generation(session: Session | None, delivery: TurnDelivery) -> bool:
@@ -944,7 +918,6 @@ class AgentLoop:
                 await delivery.fail(exc, publish_completion=True)
             return skip_idle
         finally:
-            self._automation_turns.complete(msg, error=exc)
             self.subagents.complete_turn(msg, error=exc)
 
     @staticmethod
@@ -987,7 +960,7 @@ class AgentLoop:
                         registered_task = self._register_recovery_task(recovery_admission, session_key, msg)
                         if not await recovery_admission.admit(msg):
                             logger.info("Skipped stale recovery for session {}", session_key)
-                            self._notify_turn_rejected(msg, "turn was rejected by recovery admission")
+                            self.subagents.complete_turn(msg, error="turn was rejected by recovery admission")
                             return
                     await execution.enter_async_context(lock)
                     await execution.enter_async_context(gate)
@@ -996,7 +969,7 @@ class AgentLoop:
                         session is None or session.generation != msg.session_generation
                     ):
                         skip_idle = True
-                        self._notify_turn_rejected(msg, "required session generation was replaced")
+                        self.subagents.complete_turn(msg, error="required session generation was replaced")
                         return
                     processing = True
                     delivery = self.turn_delivery_factory.create(
@@ -1008,12 +981,9 @@ class AgentLoop:
                     response = await self._process_message(
                         msg, pending_queue=pending, delivery=delivery, session=session,
                     )
-                    failure = await delivery.complete(response, publish_completion=not silent_route)
+                    await delivery.complete(response, publish_completion=not silent_route)
                     if response is not None and delivery.after_command_reply:
                         delivery.after_command_reply()
-                    self._automation_turns.complete(
-                        msg, response=response, error=AutomationTurnError(failure) if failure else None,
-                    )
                 except asyncio.CancelledError as exc:
                     skip_idle = await self._handle_cancelled_turn(
                         msg, session_key, delivery, exc,
@@ -1545,12 +1515,8 @@ class AgentLoop:
         else:
             logger.info("Processing message from {}:{}: [content hidden]", msg.channel, msg.sender_id)
 
-        self._remember_session_route(
-            session,
-            msg,
-            delivery=ctx.delivery,
-            is_user_turn=ctx.original_user_text is not None,
-        )
+        if ctx.original_user_text is not None and msg.channel not in {"cli", "system"}:
+            ctx.delivery.remember_session_route(session.metadata)
         await ctx.delivery.started()
         if ctx.kind is TurnKind.USER:
             self.workspace_scopes.persist_message_scope(session, msg)
@@ -1567,18 +1533,16 @@ class AgentLoop:
     async def _compact_session(self, ctx: TurnContext) -> None:
         if not ctx.commit_session:
             return
-        ctx.session, pending = await self.auto_compact.prepare_session(
+        ctx.pending_summary = await self.auto_compact.prepare_session(
             ctx.session,
             ctx.session_key,
         )
-        ctx.pending_summary = pending
 
     async def _dispatch_command(self, ctx: TurnContext) -> bool:
         if ctx.kind is TurnKind.SYSTEM or ctx.msg.channel == "system":
             return False
         session = ctx.session
         raw = command_text(ctx.msg)
-        is_user_turn = ctx.original_user_text is not None and not local_trigger(ctx.msg.metadata)
         cmd_ctx = CommandContext(
             msg=ctx.msg,
             session=session,
@@ -1586,7 +1550,7 @@ class AgentLoop:
             raw=raw,
             loop=self,
             runtime=ctx.runtime,
-            is_user_turn=is_user_turn,
+            is_user_turn=ctx.original_user_text is not None,
         )
         command_matched = self.commands.command_name(raw) is not None
         result = await self.commands.dispatch(cmd_ctx)
@@ -1642,7 +1606,11 @@ class AgentLoop:
 
         ctx.request_context = await self._request_context_for_turn(ctx, scope)
         if ctx.kind is TurnKind.USER:
-            ctx.runtime_context_blocks = await self._resolve_runtime_context_for_turn(ctx)
+            ctx.runtime_context_blocks = await self._resolve_runtime_context_for_request(
+                ctx.request_context,
+                self._session_tools(ctx.tools, session),
+                include_memory=session.policy.persist,
+            )
         staged_provider_state = False
         if stored_state is not None and runtime.provider.can_resume_conversation_state(
             stored_state,
@@ -2075,7 +2043,7 @@ class AgentLoop:
                 ),
                 injection_callback=pending_inputs.drain if pending_inputs is not None else None,
                 terminal_injection_callback=(
-                    pending_inputs.wait_at_terminal if pending_inputs is not None else None
+                    pending_inputs.drain if pending_inputs is not None else None
                 ),
                 continuation_callback=(
                     execution_scope.continuation_prompt if execution_scope is not None else None
@@ -2138,18 +2106,8 @@ class AgentLoop:
             workspace_scope=scope,
             log_content=ctx.session.policy.log_content and not ctx.ephemeral,
             persist_session=ctx.session.policy.persist and not ctx.ephemeral,
+            disabled_tools=ctx.session.policy.disabled_tools,
             can_receive_background_results=self._running,
-        )
-
-    async def _resolve_runtime_context_for_turn(
-        self,
-        ctx: TurnContext,
-    ) -> list[RuntimeContextBlock]:
-        assert ctx.request_context is not None
-        return await self._resolve_runtime_context_for_request(
-            ctx.request_context,
-            self._session_tools(ctx.tools, ctx.session),
-            include_memory=ctx.session.policy.persist,
         )
 
     async def _resolve_runtime_context_for_request(
@@ -2180,10 +2138,7 @@ class AgentLoop:
         return blocks
 
     def _can_inject_message(self, msg: InboundMessage) -> bool:
-        if (
-            turn_continuation.internal_continuation_inbound(msg.metadata)
-            or self._automation_turns.owns_turn(msg)
-        ):
+        if turn_continuation.internal_continuation_inbound(msg.metadata):
             return False
         return msg.channel == "system" or not self.commands.is_dispatchable_command(
             command_text(msg)
@@ -2335,13 +2290,9 @@ class AgentLoop:
         extra.update(kwargs)
         if HIDDEN_HISTORY_META in msg.metadata:
             extra[HIDDEN_HISTORY_META] = msg.metadata[HIDDEN_HISTORY_META]
-        text = msg.content
-        if trigger := local_trigger(msg.metadata):
-            text, trigger_extra = local_trigger_history(trigger)
-            extra.update(trigger_extra)
         user_content = await self.runner.prepare_prompt(
-            self.context.build_user_content, text, image_paths=media_paths,
-        ) if media_paths else text
+            self.context.build_user_content, msg.content, image_paths=media_paths,
+        ) if media_paths else msg.content
         if isinstance(user_content, list):
             user_content = cast(
                 list[dict[str, Any]],

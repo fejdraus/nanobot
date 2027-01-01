@@ -372,16 +372,8 @@ def safe_filename(name: str) -> str:
     return _UNSAFE_CHARS.sub("_", name).strip()
 
 
-def parse_session_key(key: str) -> tuple[str, str]:
-    """Parse a session key into channel and chat_id."""
-    parts = key.split(":", 1)
-    if len(parts) != 2:
-        raise ValueError(f"Invalid session key: {key}")
-    return parts[0], parts[1]
-
-
-def image_placeholder_text(path: str | None, *, empty: str = "[image]") -> str:
-    return f"[image: {path}]" if path else empty
+def image_placeholder_text(path: str | None) -> str:
+    return f"[image: {path}]" if path else "[image]"
 
 
 def video_placeholder_text(path: str | None, *, empty: str = "[video]") -> str:

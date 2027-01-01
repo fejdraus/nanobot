@@ -1,9 +1,9 @@
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { ShieldAlert } from "@/icons";
+import { ShieldAlert, Trash2 } from "@/icons";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, compactAlert,
 } from "@/components/ui/alert-dialog";
 import { PersistentToast, ToastViewport, useToast } from "@/components/ui/toast";
 
@@ -31,56 +31,55 @@ export function SkillError({ message, onDismiss }: { message: string; onDismiss:
   );
 }
 
-function focus(target: RefObject<HTMLElement | null>) {
-  return (event: Event) => {
-    event.preventDefault();
-    target.current?.focus();
-  };
-}
-
-export function SkillConfirmation({ kind, name, description, open, onClose, initialFocus, trigger, onConfirm, disabled, children }: {
+export function SkillConfirmation({ kind, name, description, open, onClose, trigger, onConfirm, disabled }: {
   kind: "install" | "delete";
   name: string;
   description: ReactNode;
   open: boolean;
   onClose: () => void;
-  initialFocus?: RefObject<HTMLElement | null>;
   trigger: RefObject<HTMLElement | null>;
   onConfirm: () => void;
   disabled?: boolean;
-  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const install = kind === "install";
+  const layout = install ? undefined : compactAlert;
   return (
     <AlertDialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <AlertDialogContent onOpenAutoFocus={initialFocus && focus(initialFocus)} onCloseAutoFocus={focus(trigger)}>
-        <AlertDialogHeader>
-          {install && (
-            <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-control bg-amber-500/10 text-amber-700 dark:text-amber-300">
-              <ShieldAlert className="h-5 w-5" aria-hidden />
-            </div>
+      <AlertDialogContent className={layout?.content} onCloseAutoFocus={event => {
+        event.preventDefault();
+        trigger.current?.focus();
+      }}>
+        <AlertDialogHeader className={layout?.header}>
+          {install ? (
+            <>
+              <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-control bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                <ShieldAlert className="h-5 w-5" aria-hidden />
+              </div>
+              <AlertDialogTitle>{t("settings.skills.marketplaceConfirmTitle", { name, defaultValue: "Install {{name}}?" })}</AlertDialogTitle>
+            </>
+          ) : (
+            <AlertDialogTitle className={`${compactAlert.title} select-text [overflow-wrap:anywhere]`}>
+              {t("settings.skills.deleteConfirmTitle", { name })}
+            </AlertDialogTitle>
           )}
-          <AlertDialogTitle>
-            {install
-              ? t("settings.skills.marketplaceConfirmTitle", { name, defaultValue: "Install {{name}}?" })
-              : t("settings.skills.deleteConfirmTitle", { name, defaultValue: "Delete {{name}}?" })}
-          </AlertDialogTitle>
-          <AlertDialogDescription className={install ? "space-y-2" : undefined}>
+          <AlertDialogDescription className={install ? "space-y-2" : "text-ui"}>
             {description}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {children}
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t("common.cancel", { defaultValue: "Cancel" })}</AlertDialogCancel>
+        <AlertDialogFooter className={layout?.footer}>
+          <AlertDialogCancel className={layout?.cancel}>
+            {t("common.cancel", { defaultValue: "Cancel" })}
+          </AlertDialogCancel>
           <AlertDialogAction
             disabled={disabled}
             onClick={onConfirm}
-            className={install ? undefined : "bg-destructive text-destructive-foreground hover:bg-destructive/90"}
+            className={layout?.destructive}
           >
+            {!install && <Trash2 className="size-4" aria-hidden />}
             {install
               ? t("settings.skills.marketplaceConfirmInstall", { defaultValue: "Install skill" })
-              : t("settings.skills.deleteConfirmAction", { defaultValue: "Delete skill" })}
+              : t("settings.skills.deleteAction")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

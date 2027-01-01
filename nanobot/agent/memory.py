@@ -353,33 +353,36 @@ class MemoryStore:
         return [e for _, e, c in self._iter_valid_entries() if c > since_cursor]
 
     def compact_history(self) -> None:
-        if self.max_history_entries <= 0:
-            return
-        entries = self._read_entries()
-        if len(entries) <= self.max_history_entries:
-            return
-        last_dream_cursor = self.get_last_dream_cursor()
-        first_unprocessed = next(
-            (
-                index
-                for index, entry in enumerate(entries)
-                if (
-                    (cursor := self._valid_cursor(entry.get("cursor"))) is not None
-                    and cursor > last_dream_cursor
-                )
-            ),
-            len(entries),
-        )
-        keep_from = min(len(entries) - self.max_history_entries, first_unprocessed)
-        kept = entries[keep_from:]
-        if len(kept) > self.max_history_entries:
-            logger.warning(
-                "History compaction retained {} unprocessed entries beyond the configured "
-                "limit of {}",
-                len(kept),
-                self.max_history_entries,
+        # Hold the append lock across the read-modify-write so an append
+        # landing mid-compaction is not overwritten by the rewrite.
+        with self._append_lock:
+            if self.max_history_entries <= 0:
+                return
+            entries = self._read_entries()
+            if len(entries) <= self.max_history_entries:
+                return
+            last_dream_cursor = self.get_last_dream_cursor()
+            first_unprocessed = next(
+                (
+                    index
+                    for index, entry in enumerate(entries)
+                    if (
+                        (cursor := self._valid_cursor(entry.get("cursor"))) is not None
+                        and cursor > last_dream_cursor
+                    )
+                ),
+                len(entries),
             )
-        self._write_entries(kept)
+            keep_from = min(len(entries) - self.max_history_entries, first_unprocessed)
+            kept = entries[keep_from:]
+            if len(kept) > self.max_history_entries:
+                logger.warning(
+                    "History compaction retained {} unprocessed entries beyond the configured "
+                    "limit of {}",
+                    len(kept),
+                    self.max_history_entries,
+                )
+            self._write_entries(kept)
 
 
     def _iter_entries(self) -> Iterator[tuple[range, dict[str, Any]]]:
@@ -661,8 +664,8 @@ class _ArchiveInputTooLargeError(ArchiveBudgetError):
     pass
 
 
-def _archive_instruction(count: int) -> dict[str, str]:
-    prompt = render_template("agent/consolidator_archive.md", strip=True, archive_count=count)
+def _archive_instruction() -> dict[str, str]:
+    prompt = render_template("agent/consolidator_archive.md", strip=True)
     return {"role": "user", "content": prompt}
 
 
@@ -718,7 +721,7 @@ def _fitting_prefix(
             anchors.pop()
         start, counted = anchors[-1]
         prefix = ContextGovernor.merge_adjacent_users(rows[start:end])
-        instruction = _archive_instruction(sum(m["role"] != "system" for m in prefix))
+        instruction = _archive_instruction()
         tokens, _ = estimate_prompt_tokens_chain(runtime.provider, runtime.model, [*prefix, instruction], tools)
         if math.ceil((counted + tokens) * scale) <= budget:
             return end
@@ -752,7 +755,7 @@ class MemoryArchiver:
         if not source_messages:
             return None
 
-        prompt_message = _archive_instruction(len(source_messages))
+        prompt_message = _archive_instruction()
         prompt = prompt_message["content"]
         state_controller: ProviderConversationStateController | None = None
         state_messages: list[dict[str, Any]] = []
@@ -1153,7 +1156,7 @@ class Consolidator:
             replay = await asyncio.to_thread(rebuild, result.text, tail)
             merged = await asyncio.to_thread(ContextGovernor.merge_adjacent_users, replay)
             if archive:
-                merged.append(_archive_instruction(sum(m["role"] != "system" for m in merged)))
+                merged.append(_archive_instruction())
             tokens, _ = await asyncio.to_thread(estimate_prompt_tokens_chain, runtime.provider, runtime.model, merged, tools)
             estimated = math.ceil(tokens * result.scale)
             if estimated <= budget:

@@ -18,6 +18,7 @@ from nanobot.bus.delivery import CRON_REPORT_META, is_scheduled_result
 from nanobot.cron.service import CronService
 from nanobot.cron.session_turns import is_bound_cron_job
 from nanobot.cron.types import CronJob, CronJobState, CronSchedule
+from nanobot.session.manager import SessionManager
 
 _CRON_PARAMETERS = tool_parameters_schema(
     action=StringSchema(
@@ -64,9 +65,12 @@ _CRON_PARAMETERS = tool_parameters_schema(
 
 @tool_parameters(_CRON_PARAMETERS)
 class CronTool(Tool):
-    def __init__(self, cron_service: CronService, default_timezone: str = "UTC"):
+    def __init__(
+        self, cron_service: CronService, default_timezone: str = "UTC", sessions: SessionManager | None = None,
+    ):
         self._cron = cron_service
         self._default_timezone = default_timezone
+        self._sessions = sessions
 
     @classmethod
     def enabled(cls, ctx: ToolContext) -> bool:
@@ -77,7 +81,7 @@ class CronTool(Tool):
         cron_service = ctx.cron_service
         if cron_service is None:
             raise RuntimeError("CronTool requires an initialized cron service")
-        return cls(cron_service=cron_service, default_timezone=ctx.timezone)
+        return cls(cron_service=cron_service, default_timezone=ctx.timezone, sessions=ctx.sessions)
 
     @staticmethod
     def _request_route() -> tuple[str, str, str, dict[str, Any]]:
@@ -147,6 +151,8 @@ class CronTool(Tool):
             request = current_request_context()
             if request is not None and (request.metadata.get(CRON_REPORT_META) or is_scheduled_result(request.metadata)):
                 return ToolResult.error("Error: cannot schedule new jobs from within a cron job execution")
+            if self._sessions and request and request.session_key and await self._sessions.state.is_private(request.session_key):
+                return ToolResult.error("Error: subagents cannot schedule jobs; request it from the parent session in your final answer")
             return self._add_job(name, message or "", every_seconds, cron_expr, tz, at, after_seconds)
         elif action == "list":
             return self._list_jobs(include_disabled=include_disabled)
@@ -380,13 +386,13 @@ class CronTool(Tool):
         if result == "protected":
             job = self._cron.get_job(job_id)
             if job and job.name == "dream":
-                return (
+                return ToolResult.error(
                     "Cannot remove job `dream`.\n"
                     "This is a system-managed Dream memory consolidation job for long-term memory.\n"
                     "It remains visible so you can inspect it, but it cannot be removed."
                 )
-            return (
+            return ToolResult.error(
                 f"Cannot remove job `{job_id}`.\n"
                 "This is a protected system-managed cron job."
             )
-        return f"Job {job_id} not found"
+        return ToolResult.error(f"Job {job_id} not found")

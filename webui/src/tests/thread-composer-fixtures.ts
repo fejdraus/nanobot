@@ -1,4 +1,4 @@
-import { act, cleanup } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { vi } from "vitest";
 
 import type { ChatSummary, CliAppInfo, McpPresetInfo, SlashCommand, WorkspaceScopePayload } from "@/lib/types";
@@ -13,7 +13,6 @@ vi.mock("@/lib/imageEncode", () => ({
 }));
 
 const ORIGINAL_INNER_HEIGHT = window.innerHeight;
-const ORIGINAL_MEDIA_DEVICES = navigator.mediaDevices;
 
 export function workspacePickerProps(scope: WorkspaceScopePayload) {
   const resolvePath = (path: string) => path.startsWith("~/") ? `/Users/test/${path.slice(2)}` : path;
@@ -188,14 +187,6 @@ export function resetComposerTest() {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   Reflect.deleteProperty(window, "nanobotHost");
-  if (ORIGINAL_MEDIA_DEVICES) {
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: ORIGINAL_MEDIA_DEVICES,
-    });
-  } else {
-    Reflect.deleteProperty(navigator, "mediaDevices");
-  }
   window.localStorage.clear();
   Object.defineProperty(window, "innerHeight", {
     value: ORIGINAL_INNER_HEIGHT,
@@ -219,45 +210,6 @@ export function rect(init: Partial<DOMRect>): DOMRect {
     bottom: init.bottom ?? top + height,
     toJSON: () => ({}),
   };
-}
-
-export function mockVoiceRecorder(blob = new Blob(["voice"], { type: "audio/webm" })) {
-  const stopTrack = vi.fn();
-  const getUserMedia = vi.fn(async () => ({
-    getTracks: () => [{ stop: stopTrack }],
-  }));
-  Object.defineProperty(navigator, "mediaDevices", {
-    configurable: true,
-    value: { getUserMedia },
-  });
-
-  class FakeMediaRecorder {
-    static isTypeSupported = vi.fn((type: string) => type === "audio/webm");
-
-    state: RecordingState = "inactive";
-    mimeType = blob.type;
-    ondataavailable: ((event: BlobEvent) => void) | null = null;
-    onstop: (() => void) | null = null;
-
-    start() {
-      this.state = "recording";
-    }
-
-    stop() {
-      this.state = "inactive";
-      this.ondataavailable?.({ data: blob } as BlobEvent);
-      this.onstop?.();
-    }
-  }
-
-  vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
-  return { getUserMedia, stopTrack };
-}
-
-export async function waitForVoiceCapture(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 700));
-  });
 }
 
 export function stubCoarsePointer(): void {

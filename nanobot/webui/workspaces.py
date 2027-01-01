@@ -123,7 +123,7 @@ def read_webui_workspace_state() -> dict[str, Any]:
     return normalized
 
 
-def write_webui_workspace_state(raw: dict[str, Any]) -> dict[str, Any]:
+def write_webui_workspace_state(raw: dict[str, Any]) -> None:
     state = normalize_webui_workspace_state(raw)
     state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     encoded = json.dumps(
@@ -147,12 +147,11 @@ def write_webui_workspace_state(raw: dict[str, Any]) -> dict[str, Any]:
     try:
         dir_fd = os.open(path.parent, os.O_RDONLY)
     except OSError:
-        return state
+        return
     try:
         os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
-    return state
 
 
 def read_webui_default_access_mode() -> str:
@@ -368,6 +367,23 @@ class WebUIWorkspaceController:
             default_restrict_to_workspace=self._default_restrict_to_workspace,
             can_change_project=can_change_project,
         )
+
+    def skill_project(self, path: str | None, session_key: str | None) -> Path:
+        if session_key:
+            scope = self.existing_scope_for_session_key(session_key)
+            if scope and (not path or path == str(scope.project_path)):
+                return scope.project_path
+            raise WorkspaceScopeError("project_locked", status=403)
+        default = self._default_workspace.resolve()
+        if not path or path == str(default):
+            return default
+        state = read_webui_workspace_state()
+        if path not in state["recent_projects"] and path not in state["favorite_projects"]:
+            raise WorkspaceScopeError("project_locked", status=403)
+        project = Path(path).resolve()
+        if str(project) != path or not project.is_dir():
+            raise WorkspaceScopeError("project_path must be an existing directory")
+        return project
 
     def resolve_project(self, path: object) -> dict[str, str]:
         if not isinstance(path, str) or not path.strip():

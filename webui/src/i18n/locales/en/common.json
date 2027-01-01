@@ -415,19 +415,17 @@
       "deliveryFailed": "Couldn't send the pairing code. Check this bot's send-message permissions and gateway logs, then send it another private message to retry.",
       "deliverySending": "Sending a pairing code to your chat. If it doesn't arrive, send the bot another private message to retry.",
       "title": "Pair account",
-      "description": "Enter the pairing code received in chat.",
+      "description": "Enter pairing code",
       "code": "Pairing code",
       "matched": "Matched {{channel}}. Connecting",
-      "expiresInline": "Code expires {{expires}}.",
+      "expiresInline": "Expires in {{expires}}",
       "queueCount": "{{count}} pending",
-      "noMatch": "No pending request matches this code.",
+      "noMatch": "Code doesn’t match",
       "deny": "Deny",
       "snooze": "Handle later",
       "pendingBadge": "Pending pairing ({{count}})",
-      "expiresSoon": "soon",
+      "expiresSoon": "Expires soon",
       "codeExpired": "Pairing code expired.",
-      "expiresSeconds": "{{count}}s",
-      "expiresMinutes": "{{count}} min",
       "previousRequest": "Previous pairing request",
       "nextRequest": "Next pairing request",
       "queuePosition": "{{current}} / {{total}}",
@@ -444,6 +442,28 @@
     "disconnectedToast": "Connection interrupted. Temporary chat kept read-only so you can copy content.",
     "disconnectedPlaceholder": "Connection interrupted. Copy any content you need or close this temporary chat.",
     "closingToast": "Temporary chat will be closed"
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "commands": "Commands",
+    "search": "Search commands",
+    "empty": "No matching commands",
+    "topic": "Current topic",
+    "switch": "Switch topics and panes",
+    "navigation": "Navigation",
+    "keyboard": "Input and controls",
+    "focus": "Focus message input",
+    "copy": "Copy last reply",
+    "edit": "Edit last message",
+    "previous": "Previous topic",
+    "next": "Next topic",
+    "previousPane": "Previous pane",
+    "nextPane": "Next pane",
+    "browse": "Browse topics on Home",
+    "newline": "New line",
+    "notices": "Focus notification",
+    "theme": "Toggle light or dark mode",
+    "run": "Run"
   },
   "sidebar": {
     "newChat": "New topic",
@@ -762,6 +782,7 @@
       "usage": "Usage",
       "appearance": "Appearance",
       "notifications": "Notifications",
+      "devices": "Devices",
       "models": "Models",
       "providers": "Providers",
       "image": "Image",
@@ -937,7 +958,6 @@
       "activityMode": "Activity details",
       "fileEditDisplay": "Edit preview",
       "codeWrap": "Code wrapping",
-      "brandLogos": "Brand logos",
       "browserNotifications": "Browser notifications",
       "notificationReplyPreview": "Show reply preview",
       "notificationSound": "Completion sound",
@@ -966,8 +986,6 @@
       "transcriptionProviderStatus": "Setup status",
       "transcriptionModel": "Model",
       "transcriptionLanguage": "Language",
-      "voiceDuration": "Maximum duration (seconds)",
-      "voiceUpload": "Maximum upload size (MB)",
       "streamingText": "Streaming text"
     },
     "help": {
@@ -981,7 +999,7 @@
       "webuiDefaultAccess": "Used when the project has no custom permission.\n\nUsed by web chats without a project-specific permission.",
       "localServiceAccessNative": "Full Access Shell commands can reach services on this Mac.\n\nAllow Full Access shell commands to reach services on this Mac.",
       "webuiDefaultAccessNative": "Default for desktop chats without project permissions.\n\nUsed by native chats without a project-specific permission.",
-      "transcription": "Transcribe audio first; chat platforms share these settings.\n\nTranscribe microphone input before sending it. Chat channel voice messages use the same settings.",
+      "transcription": "Transcribe only voice messages received through chat channels.",
       "transcriptionProviderStatus": "API keys are saved in Providers.\n\nAPI keys stay under providers, not in transcription settings.",
       "transcriptionModel": "Use the default, or enter the required model ID.\n\nKeep the default model unless your provider requires a specific model ID.",
       "transcriptionLanguage": "Language code, such as zh or en.\n\nOptional language code, such as en for English, zh for Chinese, ja for Japanese, or ko for Korean."
@@ -1047,7 +1065,6 @@
       "configImport": "Import mcp.json",
       "importConfig": "Import",
       "openDocs": "Open docs",
-      "test": "Test",
       "remove": "Remove",
       "enable": "Enable",
       "setup": "Connect",
@@ -1125,7 +1142,7 @@
       "removeConfirmDescription": "This will disconnect {{name}} and remove its saved MCP configuration.",
       "saveAndReconnect": "Save & reconnect",
       "unsavedToolsTitle": "Unsaved tool changes",
-      "unsavedToolsDescription": "You have unsaved changes to enabled tools. Save them before continuing or discard them?"
+      "unsavedToolsDescription": "Save or discard your changes before continuing?"
     },
     "values": {
       "light": "Light",
@@ -1299,6 +1316,9 @@
     },
     "providers": {
       "manageProviders": "Manage providers",
+      "remove": "Remove",
+      "removeConfirmTitle": "Remove {{provider}}?",
+      "removeConfirmDescription": "This deletes the saved connection and credentials. Presets will stay, but need a configured provider to work.",
       "configureProvider": "Configure {{provider}}",
       "parameterCount": "Entries: {{count}}",
       "useProviderSettings": "Use provider settings",
@@ -1377,9 +1397,6 @@
       "connectionSucceeded": "Connected",
       "connectionSucceededModels": "Connected ({{count}} models available)",
       "connectionFailed": "Connection failed"
-    },
-    "legal": {
-      "thirdPartyBrands": "Product names, logos, and brands are property of their respective owners. Use is for identification only and does not imply endorsement."
     },
     "image": {
       "imagesApiHint": "Uses the OpenAI Images API at this connection's URL. Check that the endpoint supports image generation.",
@@ -1740,7 +1757,6 @@
       "next": {
         "paused": "Disabled",
         "pending": "Running now",
-        "local": "Waiting for trigger",
         "none": "No next run"
       },
       "message": {
@@ -1822,6 +1838,8 @@
       "installedTab": "Installed",
       "discoverTab": "Marketplace",
       "customGroup": "Custom",
+      "projectGroup": "Project",
+      "sharedGroup": "Shared",
       "builtinGroup": "Built-in",
       "otherGroup": "Other",
       "searchInstalled": "Search installed skills",
@@ -1835,9 +1853,12 @@
       "statusDisabled": "Disabled",
       "statusEnabled": "Enabled",
       "statusNeedsSetup": "Needs setup",
+      "readOnly": "Read-only",
+      "copyName": "Copy name",
+      "viewSource": "View SKILL.md",
       "showLess": "Show less",
       "showMore": "Show more",
-      "enabledControl": "Use skill",
+      "enabledControl": "Enable skill",
       "enableSkill": "Enable {{name}}",
       "disableSkill": "Disable {{name}}",
       "updateFailed": "Could not update this skill.",
@@ -1845,10 +1866,8 @@
       "deleteDescription": "Remove this skill from the current workspace.",
       "deleteAction": "Delete",
       "deleteFailed": "Could not delete this skill.",
-      "deleteConfirmName": "Type {{name}} to confirm deletion.",
       "deleteConfirmTitle": "Delete {{name}}?",
       "deleteConfirmDescription": "Delete skill files from the workspace. This cannot be undone.",
-      "deleteConfirmAction": "Delete skill",
       "instructionsTitle": "Skill instructions",
       "setupRequired": "Setup required",
       "setupDescription": "Install dependencies on the gateway host, then check again.\n\nInstall the missing dependency on the machine running nanobot, then check again.",
@@ -1884,6 +1903,8 @@
       "featured": "Skills",
       "empty": "No skills are available",
       "sourceWorkspace": "Custom",
+      "sourceProject": "Project",
+      "sourceShared": "Shared",
       "sourceBuiltin": "Built-in",
       "openDetails": "Open details for {{name}}",
       "loadingDetail": "Loading skill details",
@@ -2180,25 +2201,6 @@
         "edit": "Edit message"
       },
       "attachImage": "Attach files",
-      "tools": {
-        "voice": "Voice input"
-      },
-      "voice": {
-        "hint": "Select to dictate, or hold to record.",
-        "stop": "Stop recording",
-        "transcribing": "Transcribing",
-        "recordingStatus": "Recording {{time}}"
-      },
-      "voiceErrors": {
-        "insecureContext": "Chrome and other browsers block microphone access on remote HTTP pages for security. Open this WebUI over HTTPS to use voice input.",
-        "unsupported": "Voice input is not supported in this browser.",
-        "permission": "Allow microphone access in the address bar, then retry.",
-        "notConfigured": "Configure a transcription provider first.",
-        "tooLong": "Recording is too long.",
-        "tooShort": "Hold a little longer to record voice.",
-        "noDevice": "Connect a microphone to record.",
-        "failed": "Could not transcribe audio."
-      },
       "slash": {
         "ariaLabel": "Slash commands",
         "navigateHint": "↑↓ Navigate",
@@ -2603,6 +2605,8 @@
   "recovery": {
     "details": "Details",
     "restart": "The gateway restarted before the task finished",
+    "autoResumed_one": "Gateway restarted. Resumed {{count}} task",
+    "autoResumed_other": "Gateway restarted. Resumed {{count}} tasks",
     "uncertainTool": "A tool may already have run",
     "interruptedAgain": "The task was interrupted again",
     "actionFailed": "Try the recovery action again",
@@ -2649,7 +2653,6 @@
   },
   "fileActions": {
     "menu": "File actions for {{name}}",
-    "title": "File actions",
     "copyAbsolute": "Copy absolute path",
     "copyRelative": "Copy relative path",
     "copyReference": "Copy reference",
@@ -2795,7 +2798,11 @@
       "switchView": "Switch view",
       "switchProject": "Switch project",
       "switchSession": "Switch session",
-      "archiveSession": "Archive session"
+      "archiveSession": "Archive session",
+      "windowControls": "Window controls",
+      "minimizeWindow": "Minimize",
+      "maximizeWindow": "Maximize",
+      "restoreWindow": "Restore"
     },
     "dialog": {
       "manual": "Paste path",
@@ -2835,5 +2842,36 @@
       "cancel": "Cancel",
       "switchDirectory": "Switch directory"
     }
+  },
+  "mobileDevices": {
+    "section": "Paired devices",
+    "emptyTitle": "Use nanobot on your phone",
+    "connect": "Connect phone",
+    "add": "Add device",
+    "scan": "Scan with nanobot on your phone",
+    "qrAlt": "Mobile pairing QR code",
+    "deviceMeta": "{{platform}}, last connected {{lastSeen}}",
+    "remove": "Remove",
+    "removeTitle": "Remove {{name}}?",
+    "removeDescription": "This device will disconnect immediately. Pair it again to reconnect.",
+    "removeFailed": "Could not remove device",
+    "paired": "{{name}} paired",
+    "loadFailed": "Could not load mobile devices",
+    "pairFailed": "Could not create a pairing code",
+    "expired": "This code has expired",
+    "regenerate": "New code",
+    "copyCode": "Copy pairing code",
+    "copied": "Copied",
+    "copyFailed": "Could not copy the pairing code",
+    "copiedHint": "Still valid after closing, until it expires",
+    "invalidate": "Invalidate code",
+    "cancelFailed": "Could not invalidate the code",
+    "httpsRequired": "Open the WebUI at a private LAN IP or an HTTPS address your phone can reach.",
+    "lanWarning": "HTTP sends credentials and chats without encryption. Only continue on a trusted LAN.",
+    "lanContinue": "Continue over HTTP",
+    "confirm": "Allow {{name}} to connect?",
+    "access": "Only approve a phone you just scanned with. It can access chats, settings and tools until you remove it.",
+    "allow": "Allow",
+    "decisionFailed": "Could not confirm pairing. Scan a new code."
   }
 }

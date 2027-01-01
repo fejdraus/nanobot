@@ -8,7 +8,7 @@ import type { TFunction } from "i18next";
 import { describeClockActivity, formatClockDuration, formatClockLocalTime } from "@/components/thread/activity/clock-activity-model";
 import { parseGenericToolTrace, describeGenericToolRun, type GenericToolStatus } from "@/components/thread/activity/generic-tool-model";
 import enCommon from "@/i18n/locales/en/common.json";
-import { formatToolCallTrace, canonicalToolTrace, mergeToolProgressTraceLines, mergeUniqueToolTraceLines } from "@/lib/tool-traces";
+import { formatToolCallTrace, canonicalToolTrace, mergeToolProgress, mergeUniqueToolTraceLines } from "@/lib/tool-traces";
 import { describeExecSession, execSessionCommands, sessionIdFromExecResult } from "@/components/thread/activity/exec-session-model";
 import { redactActivityText } from "@/components/thread/activity/activity-text";
 import { describeMcpActivity } from "@/components/thread/activity/mcp-activity-model";
@@ -702,7 +702,7 @@ describe("trajectory-graph-model", () => {
           const graph = build(messages, { active: true, cliApps });
           return {
             graph,
-            header: describeLiveTrajectoryActivity(graph, mcpPresets, i18n.t),
+            header: describeLiveTrajectoryActivity(graph, mcpPresets, i18n.t).label,
           };
         };
 
@@ -929,11 +929,11 @@ describe("trajectory-graph-model", () => {
 
         const readGraph = buildTrajectoryGraph([mk("r", { call_id: "1", name: "clock", arguments: {}, phase: "start" })], new Map(), true, undefined, new Map());
         expect(readGraph.rows[0].kind).toBe("inspect");
-        expect(describeLiveTrajectoryActivity(readGraph, new Map(), t)).toBe("Checking time");
+        expect(describeLiveTrajectoryActivity(readGraph, new Map(), t).label).toBe("Checking time");
 
         const waitGraph = buildTrajectoryGraph([mk("w", { call_id: "2", name: "clock", arguments: { sleep_seconds: 30 }, phase: "start" })], new Map(), true, undefined, new Map());
         expect(waitGraph.rows[0].kind).toBe("tool");
-        expect(describeLiveTrajectoryActivity(waitGraph, new Map(), t)).toBe("Waiting");
+        expect(describeLiveTrajectoryActivity(waitGraph, new Map(), t).label).toBe("Waiting");
 
         const stoppedGraph = buildTrajectoryGraph([mk("s", { call_id: "3", name: "clock", arguments: { sleep_seconds: 60 }, phase: "end", result: "Interrupted by pending input at 2026-12-18 09:52:12 UTC", elapsed_ms: 5_000 })], new Map(), false, undefined, new Map());
         expect(stoppedGraph.rows[0].status).toBe("stopped");
@@ -1317,7 +1317,7 @@ describe("trajectory-graph-model", () => {
       });
 
       it("replaces an empty streaming placeholder when hosted search arguments arrive", () => {
-        expect(mergeToolProgressTraceLines(
+        expect(mergeToolProgress(
           ["web_search()"],
           [{ phase: "start", call_id: "ws-1", name: "web_search", arguments: {} }],
           ['web_search({"query":"nanobot news"})'],
@@ -1327,7 +1327,7 @@ describe("trajectory-graph-model", () => {
             name: "web_search",
             arguments: { query: "nanobot news" },
           }],
-        )).toEqual(['web_search({"query":"nanobot news"})']);
+        ).traces).toEqual(['web_search({"query":"nanobot news"})']);
       });
     });
   });

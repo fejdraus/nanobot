@@ -139,7 +139,6 @@ class MessageWirePayload(_ChatWirePayload):
     reply_to: NotRequired[str]
     latency_ms: NotRequired[int]
     tool_events: NotRequired[list[dict[str, _JSONValue]]]
-    agent_ui: NotRequired[object]
     kind: NotRequired[Literal["tool_hint", "progress"]]
 
 
@@ -182,8 +181,11 @@ class UserInputWirePayload(_ChatWirePayload):
     input_id: NotRequired[str]
 
 
+PairingChange: TypeAlias = Literal["pairing_changed", "mobile_devices_changed"]
+
+
 class PairingChangedWirePayload(TypedDict):
-    event: Literal["pairing_changed"]
+    event: PairingChange
 
 
 class RuntimeModelWirePayload(TypedDict):

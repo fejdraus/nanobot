@@ -287,7 +287,7 @@
   "providerIcons": {
     "title": "제공업체 아이콘",
     "description": "일반, 작은 크기, 채우기 크기와 선택기의 미설정 상태를 비교합니다.",
-    "options": "provider가 기존 아이콘을 선택하고 compact와 fill이 크기를 제어합니다. showBrandLogos=false는 내장 아이콘을 사용합니다.",
+    "options": "provider가 기존 아이콘을 선택하고 compact와 fill이 크기를 제어합니다.",
     "size": "아이콘 크기"
   },
   "timezone": {
@@ -378,7 +378,7 @@
   },
   "voice": {
     "title": "음성 전사 설정",
-    "description": "전사를 켜고 끄며 모델, 언어, 길이, 업로드 크기 제한을 편집하고 자동 저장을 시험합니다.",
+    "description": "채팅 채널의 음성 메시지를 텍스트로 변환하는 기능을 켜거나 끕니다. 제공업체, 모델, 언어를 설정하고 자동 저장을 시험합니다.",
     "options": "settings가 제공업체 정보를 제공하고 부모가 form과 저장 콜백을 관리합니다."
   },
   "safety": {
@@ -462,8 +462,6 @@
     "added": "{{name}} 추가됨",
     "signedIn": "미리보기 인증을 로그인 상태로 설정했습니다",
     "signedOut": "미리보기 인증을 로그아웃 상태로 설정했습니다",
-    "builtInIcons": "내장 아이콘 사용",
-    "brandIcons": "브랜드 아이콘 사용",
     "configured": "설정된 제공업체 수: {{count}}",
     "providerAdded": "제공업체를 추가했습니다"
   },

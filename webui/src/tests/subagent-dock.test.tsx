@@ -1,13 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
-import { useContext } from "react";
+import { useContext, useState, type ComponentProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentActivityCluster } from "@/components/thread/AgentActivityCluster";
 import { DiffViewportContext } from "@/components/thread/activity/DiffViewportContext";
 import { SubagentTaskDock } from "@/components/thread/SubagentTaskDock";
 import { ThreadMessages } from "@/components/thread/ThreadMessages";
-import { SubagentTasksProvider } from "@/components/thread/SubagentTasks";
+import { SubagentTasksContext, type SubagentTasksContextValue } from "@/components/thread/subagent-tasks-context";
+import { SubagentTasksHost } from "@/components/thread/SubagentTasks";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ToastProvider, ThreadToastViewport } from "@/components/ui/toast";
 import { ThreadVisibilityContext } from "@/hooks/useThreadVisibility";
@@ -64,7 +65,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe("SubagentTaskDock and SubagentTasksProvider", () => {
+function SubagentTasksProvider({
+  children,
+  ...props
+}: Omit<ComponentProps<typeof SubagentTasksHost>, "onContextChange"> & { children: ReactNode }) {
+  const [value, setValue] = useState<SubagentTasksContextValue | null>(null);
+  return (
+    <SubagentTasksContext.Provider value={value}>
+      {children}
+      <SubagentTasksHost {...props} onContextChange={setValue} />
+    </SubagentTasksContext.Provider>
+  );
+}
+
+describe("SubagentTaskDock and SubagentTasksHost", () => {
   const sessionListeners = new Set<(chatId: string, scope: string) => void>();
   const statusListeners = new Set<(status: "connecting" | "open" | "closed") => void>();
   const requestMutation = vi.fn();
@@ -207,11 +221,15 @@ describe("SubagentTaskDock and SubagentTasksProvider", () => {
     await user.click(trigger);
 
     const taskButton = await screen.findByRole("button", { name: /^Audit config/ });
+    expect(taskButton.querySelector(".loading-ring-arc")).toBeInTheDocument();
     await user.click(taskButton);
 
     const panel = await screen.findByRole("complementary", { name: "Audit config" });
     await waitFor(() => expect(within(panel).getByText("Config looks clean.")).toBeInTheDocument());
     expect(within(panel).getByTestId("subagent-open-as-chat")).toBeInTheDocument();
+    const stop = within(panel).getByRole("button", { name: "Stop Audit config" });
+    expect(stop.querySelector('[data-action-icon="stop"][data-active] .loading-ring-arc')).toBeInTheDocument();
+    expect(within(panel).getByText("Audit config").parentElement?.querySelector(".loading-ring-arc")).toBeNull();
 
     const replyBox = within(panel).getByRole("textbox");
     fireEvent.change(replyBox, { target: { value: "Also check Osaka weather" } });
@@ -231,6 +249,8 @@ describe("SubagentTaskDock and SubagentTasksProvider", () => {
 
     await user.click(await screen.findByRole("button", { name: /^Audit config/ }));
     const promotedPanel = await screen.findByRole("complementary", { name: "Audit config" });
+    expect(within(promotedPanel).queryByRole("button", { name: "Stop Audit config" })).toBeNull();
+    expect(within(promotedPanel).getByText("Audit config").parentElement?.querySelector(".loading-ring-arc")).toBeInTheDocument();
     const replyBox2 = within(promotedPanel).getByRole("textbox");
     fireEvent.change(replyBox2, { target: { value: "And Kyoto too" } });
     fireEvent.keyDown(replyBox2, { key: "Enter" });

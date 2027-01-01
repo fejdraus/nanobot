@@ -5,6 +5,7 @@ import { MessageBlockMenuActions, MessageBubble, MessageCopyButton } from "@/com
 import { FallbackResponseSources } from "@/components/ResponseSourceBadge";
 import { AgentActivityCluster } from "@/components/thread/AgentActivityCluster";
 import { sameHistoryRowIdentity, type HistoryRowIdentity, type HistoryRowSource } from "@/components/thread/history-row-identity";
+import { TextHighlights } from "./quote-ranges";
 import { ThreadDivider } from "@/components/thread/ThreadDivider";
 import { sameAnswerLayout, shallowMessageEqual, StreamingAnswer, streamingAnswer, useDisplayUnit, useStreamingAnswer } from "./streaming-answer";
 import { AssistantSelectionAction, type QuoteSelection } from "@/components/thread/AssistantSelectionAction";
@@ -12,9 +13,12 @@ import { editSourceId, messageEditorSlots, useMessageEditing } from "@/component
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useFloatingPortal } from "@/components/ui/floating-portal";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import type { PromptHistoryNavigation } from "@/hooks/usePromptHistory";
 import { isAnswerClosed, leadingDisplayNoopCount, projectActivityTimeline, type TurnUnit } from "@/lib/activity-timeline";
 import { formatMessageHoverTime } from "@/lib/format-time";
-import { hasKeyboardFocusIntent } from "@/lib/focus-modality";
+import { useWorkspaceCommand } from "@/hooks/useWorkspaceCommand";
+import { useToastAttempt } from "@/hooks/useToastAttempt";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import type { CliAppInfo, McpPresetInfo, RetryStatus, SlashCommand, UIMessage } from "@/lib/types";
 
@@ -22,8 +26,7 @@ interface ThreadMessagesProps {
   editScope?: string | null;
   historyComplete?: boolean;
   historyRows?: WeakMap<HTMLElement, HistoryRowIdentity>;
-  searchHitId?: string;
-  searchHitSequence?: number;
+  searchHit?: PromptHistoryNavigation["target"];
   messages: UIMessage[];
   beforeUnit?: { key: string; content: ReactNode };
   topInset?: boolean;
@@ -84,13 +87,10 @@ function ThreadPromptInset() {
         return bounds.bottom > top && bounds.width > 0 && bounds.left < right && left < bounds.right;
       };
       const controls = capsules();
-      const title = controls.find((control) => control.classList.contains("session-crumb-detail"));
       const overlay = bar.getBoundingClientRect().bottom > top;
-      const titleOverlap = overlay && !!title && overlaps(title);
       const obstructed = overlay && (
-        getComputedStyle(bar).pointerEvents !== "none" || controls.some((control) => control !== title && overlaps(control))
+        getComputedStyle(bar).pointerEvents !== "none" || controls.some(overlaps)
       );
-      viewport.toggleAttribute("data-topbar-title-overlap", titleOverlap);
       viewport.toggleAttribute("data-topbar-overlap", obstructed);
     };
     update();
@@ -102,7 +102,6 @@ function ThreadPromptInset() {
     }
     return () => {
       observer.disconnect();
-      viewport.removeAttribute("data-topbar-title-overlap");
       viewport.removeAttribute("data-topbar-overlap");
     };
   }, []);
@@ -233,7 +232,7 @@ export function ThreadMessages(props: ThreadMessagesProps) {
 type ThreadListProps = ThreadMessagesProps & { units: DisplayUnit[] };
 
 const ThreadList = memo(function ThreadList({
-  units, messages, editScope, historyComplete = false, searchHitId, searchHitSequence,
+  units, messages, editScope, historyComplete = false, searchHit,
   beforeUnit, topInset, quotedUnits, onQuoteSelection, hiddenUserMessageCount = 0,
   isStreaming = false, activeTurnId = null, runStartedAt, retryStatus = null, forkBoundaryMessageCount,
   ...rowOptions
@@ -271,6 +270,14 @@ const ThreadList = memo(function ThreadList({
   useLayoutEffect(() => actions.sync(openContextBlockKey), [actions, openContextBlockKey]);
   const editing = useMessageEditing(editScope);
   const selected = editing?.message;
+  const { lastUser, lastReply } = messageBlocks;
+  const beginCopy = useToastAttempt(lastReply?.id);
+  useWorkspaceCommand("copy", !isStreaming && lastReply?.content.trim() ? async () => {
+    const attempt = beginCopy();
+    const ok = await copyTextToClipboard(lastReply.content);
+    attempt.show?.({ message: t(ok ? "message.copiedReply" : "fileActions.failed"), tone: ok ? "success" : "error" });
+  } : undefined);
+  useWorkspaceCommand("edit", lastUser && editing?.begin && !editing.reason?.(lastUser) ? () => editing.begin?.(lastUser) : undefined);
   const focusReturn = useRef<{ row: HTMLElement; scope: string } | null>(null);
   useLayoutEffect(() => {
     const list = messageListRef.current;
@@ -317,9 +324,8 @@ const ThreadList = memo(function ThreadList({
         if (!suppressUnit) previousVisible = unit;
         const deferOffscreenRender = index < units.length - 1 && !quotedUnits?.has(unitKeys[index])
           && (message ? assistant && !message.isStreaming : index !== liveActivity);
-        const unitSearchHitId = searchHitId && unit.type === "message"
-          && (unit.message.id === searchHitId || unit.answerIds?.includes(searchHitId))
-          ? searchHitId : undefined;
+        const hit = searchHit && !suppressUnit && unit.type === "message"
+          && (unit.message.id === searchHit.id || unit.answerIds?.includes(searchHit.id));
         const isEditing = !!selected && !!user?.id && editSourceId(user) === editSourceId(selected);
         if (isEditing) editSourceVisible = true;
         const forkIndex = assistant && forkFlags[index] ? nextUserIndex : undefined;
@@ -342,8 +348,7 @@ const ThreadList = memo(function ThreadList({
             mobileActions={mobileActions}
             marginTop={prelude ? "" : marginTop}
             userPromptId={user?.id}
-            searchHitId={unitSearchHitId}
-            searchHitSequence={unitSearchHitId ? searchHitSequence : undefined}
+            searchHit={hit ? searchHit : undefined}
             editing={editing}
             isEditing={isEditing}
             hasBodyBelow={following?.role === "assistant"}
@@ -467,7 +472,7 @@ function rowActions(setOpen: (update: (key: string | null) => string | null) => 
 
 interface ThreadDisplayUnitProps extends Pick<ThreadMessagesProps,
   "cliApps" | "mcpPresets" | "slashCommands" | "temporary" | "historyRows" | "traceDetailScope"
-  | "onLoadTraceDetails" | "onOpenFilePreview" | "onForkFromMessage" | "searchHitId" | "searchHitSequence"> {
+  | "onLoadTraceDetails" | "onOpenFilePreview" | "onForkFromMessage" | "searchHit"> {
   tail: boolean;
   mobileActions: boolean;
   unitKey: string;
@@ -562,7 +567,7 @@ function MessageBlockMenu({
 
 const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   unit: row, unitKey, tail, scrollAnchor, historyRows, marginTop, userPromptId,
-  searchHitId, searchHitSequence, editing, isEditing, suppressUnit, deferOffscreenRender, layout,
+  searchHit, editing, isEditing, suppressUnit, deferOffscreenRender, layout,
   mobileActions, contextBlockKey, contextBlockMenuOpen, actions, forkIndex, onForkFromMessage,
   hasBodyBelow, activityOutcome, isTurnStreaming, runStartedAtMs, retryStatus,
   temporary = false, traceDetailScope = null, onLoadTraceDetails, onOpenFilePreview,
@@ -570,19 +575,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
 }: ThreadDisplayUnitProps) {
   const unit = useDisplayUnit(row, tail);
   const elementRef = useRef<HTMLDivElement>(null);
-  const searchHitContentRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!searchHitId) return;
-    const row = elementRef.current;
-    const content = searchHitContentRef.current;
-    if (!row || !content) return;
-    if (hasKeyboardFocusIntent(row.ownerDocument)) {
-      row.focus({ preventScroll: true });
-    }
-    content.style.animation = "none";
-    void content.offsetWidth;
-    content.style.animation = "";
-  }, [searchHitId, searchHitSequence]);
+  const contentRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = elementRef.current;
     if (!element || !historyRows) return;
@@ -598,7 +591,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   const placeholderHeightRef = useRef(0);
   const [nearViewport, setNearViewport] = useState(true);
   const [interacted, setInteracted] = useState(false);
-  const retainContent = !deferOffscreenRender || interacted || nearViewport || !!searchHitId;
+  const retainContent = !deferOffscreenRender || interacted || nearViewport || !!searchHit;
   useEffect(() => {
     const element = elementRef.current;
     if (!element || !deferOffscreenRender || interacted) return;
@@ -667,8 +660,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
         data-thread-display-unit={unitKey}
         data-thread-editing={isEditing || undefined}
         data-user-prompt-id={userPromptId}
-        data-search-hit-id={searchHitId}
-        tabIndex={searchHitId ? -1 : undefined}
+        data-search-hit-id={searchHit?.id}
         data-message-context-block={contextBlockKey}
         onPointerEnter={(event) => {
           if (event.pointerType === "touch") return;
@@ -702,9 +694,10 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
             onOpenFilePreview={onOpenFilePreview}
           />
         ) : (
-          <div ref={searchHitContentRef} className={searchHitId ? "search-hit-content" : undefined}>
+          <div ref={contentRef} tabIndex={searchHit ? -1 : undefined} className={searchHit ? "relative isolate rounded-control" : undefined}>
             <MessageBubble
               message={unit.message}
+              searchHitSequence={searchHit?.sequence}
               editor={isEditing ? messageEditorSlots() : undefined}
               temporary={temporary}
               cliApps={cliApps}
@@ -724,6 +717,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
             ) : null}
           </div>
         ) : null}
+        {searchHit?.query && <TextHighlights key={searchHit.sequence} root={contentRef} marks={searchHit.query} />}
       </div>
     </>
   );
@@ -899,6 +893,8 @@ function classifyMessageBlocks(units: DisplayUnit[], isStreaming: boolean, activ
   });
   const currentTurnStartIndex = firstMatching < 0 ? latest : firstMatching;
   let lastCompactionIndex: number | undefined;
+  let lastUser: UIMessage | undefined;
+  let lastReply: UIMessage | undefined;
   let groupStart = 0;
   let groupActive = false;
   let groupTurnId: string | undefined;
@@ -917,6 +913,9 @@ function classifyMessageBlocks(units: DisplayUnit[], isStreaming: boolean, activ
     if (unit.type === "message" && unit.message.kind === "compaction") {
       if (lastCompactionIndex !== undefined) result.suppressedUnitIndices.add(lastCompactionIndex);
       lastCompactionIndex = index;
+    } else if (unit.type === "message") {
+      if (unit.message.role === "user") lastUser = unit.message;
+      if (unit.message.role === "assistant") lastReply = unit.message;
     }
     if (!isStreaming) continue;
     if (unit.type === "message" && unit.message.role === "user") {
@@ -936,7 +935,7 @@ function classifyMessageBlocks(units: DisplayUnit[], isStreaming: boolean, activ
     groupActive ||= activeTurnId && turnId ? turnId === activeTurnId : index > currentTurnStartIndex;
   }
   flushGroup(units.length);
-  return result;
+  return { ...result, lastUser, lastReply };
 }
 
 function displayUnitTurnId(unit: DisplayUnit): string | undefined {

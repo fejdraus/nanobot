@@ -12,7 +12,7 @@ const catalogRows = {
   channels: [".settings-list-row", ".settings-list-row"],
   apps: ["article > .group", ".px-3.py-3"],
   cli: [".apps-catalog-row", ".px-3.py-3"],
-  skills: ["button:has(h3)", ".px-2.py-3"],
+  skills: ["[data-skill-row]", ".px-2.py-2"],
 };
 
 async function setLocale(page: Page, locale: Locale) {
@@ -83,7 +83,7 @@ for (const width of [390, 1440]) {
             icon: await box(surface === "channels" ? loaded.locator('[data-testid^="channel-logo"]')
               : loaded.locator(surface === "apps" ? ":scope > :first-child > :first-child" : ":scope > :first-child")),
             title: await box(loaded.locator("h3")),
-            action: width === 1440 || surface !== "skills" ? await box(loaded.locator(":scope > :last-child")) : null,
+            action: await box(loaded.locator(":scope > :last-child")),
           };
         }
         await page.goto(fixture(surface, true));
@@ -95,9 +95,9 @@ for (const width of [390, 1440]) {
           sameBox(await box(page.locator(".catalog-controls")), expected.controls);
           sameBox(await box(skeleton), expected.row);
           sameBox(await box(skeleton.locator(surface === "apps" ? ":scope > :first-child > :first-child" : ":scope > :first-child")), expected.icon);
-          const placeholder = await box(skeleton.locator(surface === "apps"
-            ? ":scope > :first-child > :nth-child(2) [class*='bg-muted-foreground']"
-            : ":scope > :nth-child(2) [class*='bg-muted-foreground']").first());
+          const text = surface === "apps" ? ":scope > :first-child > :nth-child(2)"
+            : surface === "skills" ? ":scope > :first-child" : ":scope > :nth-child(2)";
+          const placeholder = await box(skeleton.locator(`${text} [class*='bg-muted-foreground']`).first());
           expect(placeholder.x).toBe(expected.title.x);
           expect(placeholder.y + placeholder.height / 2).toBe(expected.title.y + expected.title.height / 2);
           if (expected.action) sameBox(await box(skeleton.locator(":scope > :last-child")), expected.action);
@@ -107,14 +107,14 @@ for (const width of [390, 1440]) {
 
       await page.goto(fixture("tools"));
       const loadedTools = page.getByRole("tabpanel");
-      await expect(loadedTools.getByRole("checkbox")).toHaveCount(6);
+      await expect(loadedTools.getByRole("switch")).toHaveCount(6);
       const toolsByLocale = {} as Record<Locale, { toolRow: Box; toolSearch: Box }>;
       for (const locale of locales) {
         await setLocale(page, locale);
         await settle(page);
         toolsByLocale[locale] = {
-          toolRow: await box(loadedTools.locator("label:has(input[type=checkbox])").first()),
-          toolSearch: await box(loadedTools.locator("input:not([type=checkbox])")),
+          toolRow: await box(loadedTools.getByRole("listitem").first()),
+          toolSearch: await box(loadedTools.getByRole("textbox")),
         };
       }
       await page.goto(fixture("tools", true));
@@ -122,7 +122,7 @@ for (const width of [390, 1440]) {
       for (const locale of locales) {
         await setLocale(page, locale);
         await settle(page);
-        sameBox(await box(status(page).locator(".min-h-11").first()), toolsByLocale[locale].toolRow);
+        sameBox(await box(status(page).locator("div:has(> div > [data-skeleton-switch])").first()), toolsByLocale[locale].toolRow);
         sameBox(await box(status(page).locator("[aria-hidden] > .flex > :first-child")), toolsByLocale[locale].toolSearch);
         await noOverflow(page);
       }

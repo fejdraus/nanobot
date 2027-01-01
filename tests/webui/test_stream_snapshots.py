@@ -1,6 +1,5 @@
 import json
 import sqlite3
-import time
 from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -42,8 +41,7 @@ def _gateway(history, tmp_path, monkeypatch):
 
 
 async def _http_thread(gateway, chat_id, query=""):
-    gateway.tokens.api_tokens["test-token"] = time.monotonic() + 60
-    headers = Headers([("Authorization", "Bearer test-token")])
+    headers = Headers({"Authorization": f"Bearer {gateway.tokens.issue_api_token(60)}"})
     path = f"/api/sessions/websocket%3A{chat_id}/webui-thread"
     response = await gateway.http._dispatch_session_routes(Request(path + query, headers), path)
     assert response.status_code == 200
@@ -157,13 +155,16 @@ async def test_desktop_document_outside_project_is_download_only(history, tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_inline_image_and_attachment_share_a_sized_url_live_and_in_history(history, tmp_path, monkeypatch):
+@pytest.mark.parametrize("workspace, restricted", [(".", False), ("workspace", False), ("workspace", True)])
+async def test_inline_image_and_attachment_share_a_sized_url_live_and_in_history(
+    history, tmp_path, monkeypatch, workspace, restricted,
+):
     source = tmp_path / "plot.png"
     Image.new("RGB", (13, 7)).save(source)
-    gateway, channel = _gateway(history, tmp_path, monkeypatch)
+    gateway, channel = _gateway(history, tmp_path / workspace, monkeypatch)
     project = tmp_path / "project"
     project.mkdir()
-    await gateway.workspaces.persist_scope("images", default_workspace_scope(project, False))
+    await gateway.workspaces.persist_scope("images", default_workspace_scope(project, restricted))
     ws = AsyncMock()
     channel._attach(ws, "images")
     metadata = await history.metadata("images", {WEBUI_TURN_METADATA_KEY: "turn-one"})
@@ -185,11 +186,12 @@ async def test_inline_image_and_attachment_share_a_sized_url_live_and_in_history
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("prefix", ["", "sandbox:"])
+@pytest.mark.parametrize("folder", ["workspace/media/generated", ".worktrees/preview"])
 async def test_stream_images_are_signed_before_following_text_without_rewriting_examples(
-    history, tmp_path, monkeypatch, prefix,
+    history, tmp_path, monkeypatch, prefix, folder,
 ):
-    gateway, channel = _gateway(history, tmp_path, monkeypatch)
-    source = tmp_path / "media" / "generated" / "plot (1).png"
+    gateway, channel = _gateway(history, tmp_path / "workspace", monkeypatch)
+    source = tmp_path / folder / "plot (1).png"
     source.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (13, 7)).save(source)
     ws = AsyncMock()

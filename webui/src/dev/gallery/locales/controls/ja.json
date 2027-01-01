@@ -287,7 +287,7 @@
   "providerIcons": {
     "title": "プロバイダーアイコン",
     "description": "通常・コンパクト・全体表示のサイズと、選択欄の未設定状態を比較します。",
-    "options": "provider は既存のアイコンを選び、compact と fill はサイズを制御します。showBrandLogos=false は組み込みアイコンを使います。",
+    "options": "provider は既存のアイコンを選び、compact と fill はサイズを制御します。",
     "size": "アイコンのサイズ"
   },
   "timezone": {
@@ -378,7 +378,7 @@
   },
   "voice": {
     "title": "文字起こし設定",
-    "description": "文字起こしを切り替え、モデル、言語、時間、アップロード容量の制限を編集して自動保存を試します。",
+    "description": "チャットチャンネルの音声メッセージの文字起こしを切り替えます。プロバイダー、モデル、言語を設定して自動保存を試します。",
     "options": "settings がプロバイダー情報を提供し、form と保存コールバックは親が管理します。"
   },
   "safety": {
@@ -462,8 +462,6 @@
     "added": "{{name}} を追加しました",
     "signedIn": "プレビューの認証をログイン済みにしました",
     "signedOut": "プレビューの認証を未ログインにしました",
-    "builtInIcons": "組み込みアイコンを使う",
-    "brandIcons": "ブランドアイコンを使う",
     "configured": "設定済みプロバイダー数：{{count}}",
     "providerAdded": "プロバイダーを追加しました"
   },

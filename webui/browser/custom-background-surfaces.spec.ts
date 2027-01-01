@@ -377,6 +377,12 @@ test("built-in styles follow themes across settings, split panes, home scenes, a
       await expect(scene).toHaveCount(0);
       const art = page.locator("[data-thread-art]");
       expect(await art.boundingBox()).toEqual(bounds);
+      // The shared background keeps its static grain even without a motion scene.
+      const grain = await art.evaluate(node => {
+        const style = getComputedStyle(node, "::after");
+        return [style.backgroundImage, style.mixBlendMode, style.pointerEvents];
+      });
+      expect(grain).toEqual([expect.stringContaining("film-grain"), "overlay", "none"]);
       expect(await art.evaluate(node => getComputedStyle(node, "::before").backgroundImage))
         .toContain(themeStyle === "sunset" ? "sunset-dark" : "radial-gradient");
       const viewports = page.locator(".thread-viewport");
@@ -394,7 +400,7 @@ test("built-in styles follow themes across settings, split panes, home scenes, a
   {
     const page = await context.newPage();
     try {
-      await installWallpaper(page, "light", { themeStyle: "paper" });
+      await installWallpaper(page, "dark", { themeStyle: "paper" });
       const threadViewport = page.locator(".thread-message-viewport");
       const artwork = artworkFor(page);
       await page.goto("/#/chat/websocket%3Atopic-1");
@@ -402,10 +408,31 @@ test("built-in styles follow themes across settings, split panes, home scenes, a
       await expect.poll(artwork).toMatchObject({ mask: "none", image: expect.stringContaining("radial-gradient") });
       await expect(page.locator('[data-scene="reading"] .theme-paper-leaves')).toBeVisible();
       await expectTransparentHistoryHint(page);
+
+      // A computed blur can still leak sharp strokes. Probe the rendered glass over 4px stripes.
+      const stripes = await page.addStyleTag({ content: `
+        .thread-message-viewport { background: repeating-linear-gradient(90deg, white 0 4px, transparent 4px 8px); }
+      ` });
+      const surface = page.locator(".thread-composer-surface");
+      await expect(surface).toHaveCSS("background-color", /^rgba\(/);
+      const glass = await surface.screenshot({ scale: "css" });
+      const contrast = await page.evaluate(async src => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.drawImage(image, -Math.floor(image.width * 0.75), 0);
+        const red = ctx.getImageData(0, 24, 32, 1).data.filter((_, i) => i % 4 === 0);
+        return Math.max(...red) - Math.min(...red);
+      }, `data:image/png;base64,${glass.toString("base64")}`);
+      expect(contrast).toBeLessThan(5);
+      await stripes.evaluate(node => node.parentNode?.removeChild(node));
+
       await page.setViewportSize({ width: 390, height: 844 });
       await expect.poll(artwork).toMatchObject({ content: '""', image: expect.stringContaining("radial-gradient"), mask: "none" });
       await page.emulateMedia({ contrast: "more" });
       await expect.poll(artwork).toMatchObject({ content: "none" });
+      expect(await page.locator("[data-thread-art]").evaluate(node => getComputedStyle(node, "::after").content)).toBe("none");
     } finally {
       await page.close();
     }

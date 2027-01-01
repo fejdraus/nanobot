@@ -25,7 +25,7 @@ export function useNanobotStream(
   onTurnEnd?: () => void,
   onStreamDetach?: (messages: UIMessage[]) => void,
   completedTurnIds: readonly string[] = EMPTY_COMPLETED_TURN_IDS,
-  history?: { key: string | null; cache?: ThreadMessageCache; temporary?: boolean },
+  history?: { key: string | null; cache?: ThreadMessageCache; temporary?: boolean; readOnly?: boolean },
   historyActiveTurnId: string | null = null,
 ) {
   const { client, getToken } = useClient();
@@ -35,9 +35,10 @@ export function useNanobotStream(
   const key = history?.key ?? null;
   const cache = history?.cache;
   const temporary = history?.temporary === true;
+  const readOnly = history?.readOnly === true;
   // Initial rows seed a new scope. A late hydration hint may restore a run but cannot replace live rows.
   const session = useMemo(() => new ThreadSession({
-    client, chatId, clock, initialMessages, cache, temporary,
+    client, chatId, clock, initialMessages, cache, temporary, readOnly,
     history: key ? {
       key,
       latest: (signal) => fetchLatestWebuiThread(client, getToken(), key, chatId, signal).catch((error: unknown) => {
@@ -47,7 +48,7 @@ export function useNanobotStream(
       older: (before, signal) => fetchWebuiThread(getToken(), key, { before, signal, limit: 120 }),
       detail: (ref) => fetchWebuiThreadTraceDetail(getToken(), key, ref),
     } : undefined,
-  }), [cache, chatId, client, clock, getToken, key, temporary]);
+  }), [cache, chatId, client, clock, getToken, key, readOnly, temporary]);
 
   useLayoutEffect(() => {
     session.effects = {
@@ -87,8 +88,6 @@ export function useNanobotStream(
   // inside onSessionUpdate would receive that very update and invalidate its own request.
   const [refresh, refreshHistory] = useReducer((revision: number) => revision + 1, 0);
   useEffect(() => { if (refresh) session.refreshHistory(); }, [refresh]);
-  const transcribeAudio = useCallback((dataUrl: string, options?: { durationMs?: number }) =>
-    client.transcribeAudio(dataUrl, options), [client]);
 
   return {
     ...view.session.getSnapshot(),
@@ -100,7 +99,6 @@ export function useNanobotStream(
     dismissRecovery: session.dismissRecovery,
     send: session.send,
     recallTurn: session.recallTurn,
-    transcribeAudio,
     stop: session.stop,
     refreshHistory,
     loadOlder: session.loadOlder,

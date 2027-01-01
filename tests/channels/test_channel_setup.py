@@ -25,6 +25,7 @@ EXPECTED_CHANNELS = {
     "napcat",
     "qq",
     "signal",
+    "simplex",
     "slack",
     "telegram",
     "websocket",

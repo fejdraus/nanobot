@@ -127,7 +127,7 @@ def create_gateway_app(
         import json
 
         try:
-            raw = cast(object, json.loads(Path(config_path).read_text(encoding="utf-8")))
+            raw = cast(object, json.loads(Path(config_path).read_text(encoding="utf-8-sig")))
         except (OSError, ValueError):
             return None
         if not isinstance(raw, dict):
@@ -216,7 +216,7 @@ def create_gateway_app(
         config: str | None = typer.Option(None, "--config", "-c", help="Path to config file"),
         foreground: bool = typer.Option(False, "--foreground", help="Run in the foreground"),
         background: bool = typer.Option(False, "--background", help="Start as a background process"),
-        webui_port: int | None = typer.Option(None, "--webui-port", min=1, max=65535, hidden=True),
+        webui_port: int | None = typer.Option(None, "--webui-port", ge=1, le=65535, hidden=True),
     ) -> None:
         """Start the nanobot gateway."""
         if ctx.invoked_subcommand is not None:

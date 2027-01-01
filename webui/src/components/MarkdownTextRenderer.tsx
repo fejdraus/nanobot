@@ -47,6 +47,7 @@ interface MarkdownTextRendererProps {
   streamingBlur?: boolean;
   onOpenFilePreview?: (path: string) => void;
   documentPath?: string;
+  passive?: boolean;
 }
 
 type MarkdownAstNode = {
@@ -209,12 +210,15 @@ function remarkInlineLinkPreviews() {
   };
 }
 
-const remarkPlugins: NonNullable<StreamdownProps["remarkPlugins"]> = [
+const basicRemarkPlugins: NonNullable<StreamdownProps["remarkPlugins"]> = [
   remarkCjkFriendly,
   remarkClosedMermaidFences,
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],
   remarkCjkAutolinks,
+];
+const remarkPlugins: NonNullable<StreamdownProps["remarkPlugins"]> = [
+  ...basicRemarkPlugins,
   [remarkMath, { singleDollarTextMath: false }],
   remarkTexMath,
   remarkSafeHtmlSubset,
@@ -408,15 +412,23 @@ const staticComponents: Components = {
   },
 };
 
+// Untrusted documents must not activate link previews, attachments, file actions or diagrams.
+const passiveComponents: Components = {
+  a: ({ children }) => <>{children}</>,
+  img: ({ alt }) => <>{alt}</>,
+  code: "code",
+  pre: ({ children }) => <pre className="not-prose whitespace-pre-wrap rounded-lg bg-muted/50 p-3 text-[0.93em]">{children}</pre>,
+};
+
 const tableClass = cn(
   "w-full table-auto border-collapse text-reading-small",
   "[&_thead]:bg-muted/45 [&_thead]:text-muted-foreground",
   "[&_th]:border-b [&_th]:border-border/65 [&_th]:px-3 [&_th]:py-2 max-sm:[&_th]:min-w-[6.75rem] max-sm:[&_th]:px-2.5 max-sm:[&_th]:py-1.5",
-  "[&_th]:text-left [&_th]:font-medium [&_th]:whitespace-normal [&_th]:[overflow-wrap:normal]",
+  "[&_th]:text-start [&_th]:font-medium [&_th]:whitespace-normal [&_th]:[overflow-wrap:normal]",
   "[&_td]:border-b [&_td]:border-border/55 [&_td]:px-3 [&_td]:py-2 max-sm:[&_td]:min-w-[6.75rem] max-sm:[&_td]:px-2.5 max-sm:[&_td]:py-1.5",
   "[&_td]:whitespace-normal [&_td]:[overflow-wrap:normal]",
-  "[&_th:not(:last-child)]:border-r [&_th:not(:last-child)]:border-border/45",
-  "[&_td:not(:last-child)]:border-r [&_td:not(:last-child)]:border-border/45",
+  "[&_th:not(:last-child)]:border-e [&_th:not(:last-child)]:border-border/45",
+  "[&_td:not(:last-child)]:border-e [&_td:not(:last-child)]:border-border/45",
   "[&_tbody_tr:last-child_td]:border-b-0",
 );
 
@@ -482,7 +494,7 @@ function useMarkdownComponents(documentPath: string | undefined, onOpen: Markdow
     li({ children, className, node }) {
       const preview = node?.properties as PreviewProperties | undefined;
       if (!documentPath && preview?.["data-link-preview-href"]) {
-        return <li className={cn("list-none pl-0", className)}><InlineLinkPreviewRow preview={preview} /></li>;
+        return <li className={cn("list-none ps-0", className)}><InlineLinkPreviewRow preview={preview} /></li>;
       }
       const style = className?.includes("task-list-item") ? "flex min-w-0 items-start gap-2 [&>p]:m-0" : "[&>p]:inline";
       return <li className={cn(className, style)}><AnimatedInlineChildren>{children}</AnimatedInlineChildren></li>;
@@ -507,11 +519,11 @@ function useMarkdownComponents(documentPath: string | undefined, onOpen: Markdow
 
 export default function MarkdownTextRenderer({
   children, className, highlightCode = true, streaming = false, preserveStreamingLayout = false,
-  streamingBlur = false, onOpenFilePreview, documentPath,
+  streamingBlur = false, onOpenFilePreview, documentPath, passive = false,
 }: MarkdownTextRendererProps) {
   const blurConfigured = streamingBlur && !MotionGlobalConfig.skipAnimations;
   const blur = useStreamingBlur(children, streaming, blurConfigured);
-  const rehypePlugins = useMathPlugins(children);
+  const rehypePlugins = useMathPlugins(passive ? "" : children);
   const components = useMarkdownComponents(documentPath, onOpenFilePreview);
   const code = useMemo(
     () => ({ streaming, highlight: highlightCode, blurStreaming: streaming && blurConfigured }),
@@ -533,14 +545,14 @@ export default function MarkdownTextRenderer({
           animated={false}
           linkSafety={DIRECT_LINKS}
           urlTransform={safeMarkdownUrl}
-          remarkPlugins={remarkPlugins}
+          remarkPlugins={passive ? basicRemarkPlugins : remarkPlugins}
           rehypePlugins={rehypePlugins}
-          components={components}
+          components={passive ? { ...components, ...passiveComponents } : components}
           className={cn(
             "markdown-content prose max-w-none dark:prose-invert",
             (streaming || blur.active) && "markdown-streaming",
             blur.active && "markdown-blur-in",
-            "prose-blockquote:my-3 prose-blockquote:border-l-2 prose-blockquote:font-normal",
+            "prose-blockquote:my-3 prose-blockquote:border-s-2 prose-blockquote:font-normal",
             "prose-blockquote:not-italic prose-blockquote:text-foreground/80",
             "prose-a:text-content-link prose-a:underline-offset-2 hover:prose-a:text-content-link-hover",
             "prose-hr:my-6",

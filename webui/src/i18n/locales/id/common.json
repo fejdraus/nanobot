@@ -415,19 +415,17 @@
       "deliveryFailed": "Kode tidak dapat dikirim. Periksa izin pengiriman pesan bot dan log gateway, lalu kirim pesan pribadi lagi untuk mencoba ulang.",
       "deliverySending": "Mengirim kode ke obrolan Anda. Jika belum diterima, kirim pesan pribadi lagi ke bot untuk mencoba ulang.",
       "title": "Pasangkan akun",
-      "description": "Masukkan kode pemasangan yang diterima di chat.",
+      "description": "Masukkan kode pemasangan",
       "code": "Kode pairing",
       "matched": "Cocok dengan {{channel}}. Menghubungkan",
-      "expiresInline": "Kode kedaluwarsa {{expires}}.",
+      "expiresInline": "Kedaluwarsa dalam {{expires}}",
       "queueCount": "{{count}} menunggu",
-      "noMatch": "Tidak ada permintaan tertunda yang cocok dengan kode ini.",
+      "noMatch": "Kode tidak cocok",
       "deny": "Tolak",
       "snooze": "Tangani nanti",
       "pendingBadge": "Menunggu pemasangan ({{count}})",
-      "expiresSoon": "segera",
+      "expiresSoon": "Segera kedaluwarsa",
       "codeExpired": "Kode pemasangan kedaluwarsa.",
-      "expiresSeconds": "dalam {{count}} dtk",
-      "expiresMinutes": "dalam {{count}} mnt",
       "previousRequest": "Permintaan pemasangan sebelumnya",
       "nextRequest": "Permintaan pemasangan berikutnya",
       "queuePosition": "{{current}} / {{total}}",
@@ -444,6 +442,28 @@
     "disconnectedToast": "Koneksi terputus. Obrolan sementara dipertahankan dalam mode baca-saja agar Anda dapat menyalin isinya.",
     "disconnectedPlaceholder": "Koneksi terputus. Salin konten yang dibutuhkan atau tutup obrolan sementara ini.",
     "closingToast": "Obrolan sementara akan ditutup"
+  },
+  "shortcuts": {
+    "title": "Pintasan keyboard",
+    "commands": "Perintah",
+    "search": "Cari perintah",
+    "empty": "Tidak ada perintah yang cocok",
+    "topic": "Topik saat ini",
+    "switch": "Beralih topik dan panel",
+    "navigation": "Navigasi",
+    "keyboard": "Input dan kontrol",
+    "focus": "Fokus ke kolom pesan",
+    "copy": "Salin balasan terakhir",
+    "edit": "Edit pesan terakhir",
+    "previous": "Topik sebelumnya",
+    "next": "Topik berikutnya",
+    "previousPane": "Panel sebelumnya",
+    "nextPane": "Panel berikutnya",
+    "browse": "Telusuri topik di Beranda",
+    "newline": "Baris baru",
+    "notices": "Fokus ke notifikasi",
+    "theme": "Beralih mode terang atau gelap",
+    "run": "Jalankan"
   },
   "sidebar": {
     "newChat": "Topik baru",
@@ -762,6 +782,7 @@
       "usage": "Penggunaan",
       "appearance": "Tampilan",
       "notifications": "Notifikasi",
+      "devices": "Perangkat",
       "models": "Model",
       "providers": "Penyedia",
       "image": "Gambar",
@@ -884,7 +905,6 @@
       "workspacePath": "Direktori kerja",
       "localServiceAccess": "Layanan lokal",
       "webuiDefaultAccess": "Akses bawaan",
-      "brandLogos": "Logo merek",
       "browserNotifications": "Notifikasi browser",
       "notificationReplyPreview": "Tampilkan pratinjau balasan",
       "notificationSound": "Suara selesai",
@@ -897,8 +917,6 @@
       "transcriptionProviderStatus": "Status konfigurasi",
       "transcriptionModel": "Model",
       "transcriptionLanguage": "Bahasa",
-      "voiceDuration": "Durasi maksimum (detik)",
-      "voiceUpload": "Ukuran unggahan maksimum (MB)",
       "streamingText": "Teks streaming"
     },
     "help": {
@@ -912,7 +930,7 @@
       "notificationSound": "Putar nada saat balasan selesai, termasuk di latar belakang.",
       "localServiceAccessNative": "Perintah Shell dengan akses penuh dapat menjangkau layanan di Mac ini.\n\nIzinkan perintah shell dengan akses penuh mengakses layanan di Mac ini.",
       "webuiDefaultAccessNative": "Default untuk chat desktop tanpa izin proyek.\n\nDigunakan untuk percakapan di aplikasi desktop tanpa izin khusus proyek.",
-      "transcription": "Transkripsikan audio dulu; platform chat berbagi pengaturan ini.\n\nTranskripsikan input mikrofon sebelum dikirim. Pesan suara kanal memakai pengaturan yang sama.",
+      "transcription": "Hanya pesan suara yang diterima melalui kanal obrolan yang ditranskripsikan.",
       "transcriptionProviderStatus": "Kunci API disimpan di Penyedia.\n\nKunci API tetap berada di bagian penyedia, bukan di pengaturan transkripsi.",
       "transcriptionModel": "Gunakan default, atau masukkan ID model yang diperlukan.\n\nGunakan model bawaan, kecuali penyedia memerlukan ID model tertentu.",
       "transcriptionLanguage": "Kode bahasa, seperti zh atau en.\n\nKode bahasa ISO-639 opsional, seperti en, zh, ja, atau ko. Kosongkan untuk mendeteksi bahasa secara otomatis."
@@ -1089,6 +1107,9 @@
     },
     "providers": {
       "manageProviders": "Kelola penyedia",
+      "remove": "Hapus",
+      "removeConfirmTitle": "Hapus {{provider}}?",
+      "removeConfirmDescription": "Koneksi dan kredensial tersimpan akan dihapus. Preset tetap ada, tetapi penyedia harus dikonfigurasi agar preset dapat digunakan.",
       "configureProvider": "Konfigurasi {{provider}}",
       "parameterCount": "{{count}} entri",
       "useProviderSettings": "Gunakan pengaturan penyedia",
@@ -1317,7 +1338,6 @@
       "configImport": "Impor mcp.json",
       "importConfig": "Impor",
       "openDocs": "Buka dokumentasi",
-      "test": "Uji",
       "remove": "Hapus",
       "enable": "Aktifkan",
       "setup": "Hubungkan",
@@ -1395,7 +1415,7 @@
       "removeConfirmDescription": "Ini akan memutus sambungan {{name}} dan menghapus konfigurasi MCP yang tersimpan.",
       "saveAndReconnect": "Simpan & sambungkan ulang",
       "unsavedToolsTitle": "Perubahan alat belum disimpan",
-      "unsavedToolsDescription": "Anda memiliki perubahan yang belum disimpan pada alat yang diaktifkan. Simpan sebelum melanjutkan atau buang?"
+      "unsavedToolsDescription": "Simpan atau buang perubahan sebelum melanjutkan?"
     },
     "observability": {
       "title": "Pelacakan eksekusi",
@@ -1403,9 +1423,6 @@
       "environment": "Atur LANGFUSE_SECRET_KEY dan LANGFUSE_PUBLIC_KEY, lalu mulai ulang nanobot.",
       "allow": "Izinkan pelacakan Langfuse",
       "install": "Instal dukungan pelacakan"
-    },
-    "legal": {
-      "thirdPartyBrands": "Nama produk, logo, dan merek adalah milik pemiliknya masing-masing. Penggunaan hanya untuk identifikasi dan tidak menyiratkan dukungan."
     },
     "apps": {
       "allTypes": "Semua",
@@ -1740,7 +1757,6 @@
       "next": {
         "paused": "Dinonaktifkan",
         "pending": "Sedang berjalan",
-        "local": "Menunggu pemicu",
         "none": "Tidak ada jadwal berikutnya"
       },
       "message": {
@@ -1822,6 +1838,8 @@
       "installedTab": "Terpasang",
       "discoverTab": "Pasar keterampilan",
       "customGroup": "Kustom",
+      "projectGroup": "Proyek",
+      "sharedGroup": "Bersama",
       "builtinGroup": "Bawaan",
       "otherGroup": "Lainnya",
       "searchInstalled": "Cari keterampilan terpasang",
@@ -1835,9 +1853,12 @@
       "statusDisabled": "Nonaktif",
       "statusEnabled": "Aktif",
       "statusNeedsSetup": "Perlu penyiapan",
+      "readOnly": "Hanya baca",
+      "copyName": "Salin nama",
+      "viewSource": "Lihat SKILL.md",
       "showLess": "Tampilkan lebih sedikit",
       "showMore": "Tampilkan lebih banyak",
-      "enabledControl": "Gunakan skill",
+      "enabledControl": "Aktifkan skill",
       "enableSkill": "Aktifkan {{name}}",
       "disableSkill": "Nonaktifkan {{name}}",
       "updateFailed": "Keterampilan ini tidak dapat diperbarui.",
@@ -1845,10 +1866,8 @@
       "deleteDescription": "Hapus skill ini dari ruang kerja saat ini.",
       "deleteAction": "Hapus",
       "deleteFailed": "Keterampilan ini tidak dapat dihapus.",
-      "deleteConfirmName": "Ketik {{name}} untuk mengonfirmasi penghapusan.",
       "deleteConfirmTitle": "Hapus {{name}}?",
       "deleteConfirmDescription": "Hapus berkas skill dari ruang kerja. Tidak dapat dibatalkan.",
-      "deleteConfirmAction": "Hapus keterampilan",
       "instructionsTitle": "Petunjuk keterampilan",
       "setupRequired": "Perlu penyiapan",
       "setupDescription": "Pasang dependensi di host gateway, lalu periksa lagi.\n\nInstal dependensi yang belum tersedia di mesin yang menjalankan nanobot, lalu periksa lagi.",
@@ -1884,6 +1903,8 @@
       "featured": "Skill",
       "empty": "Tidak ada keterampilan yang tersedia",
       "sourceWorkspace": "Kustom",
+      "sourceProject": "Proyek",
+      "sourceShared": "Bersama",
       "sourceBuiltin": "Bawaan",
       "openDetails": "Buka detail {{name}}",
       "loadingDetail": "Memuat detail keterampilan",
@@ -2180,25 +2201,6 @@
         "edit": "Ubah pesan"
       },
       "attachImage": "Lampirkan file",
-      "tools": {
-        "voice": "Input suara"
-      },
-      "voice": {
-        "hint": "Pilih untuk mendikte, atau tahan untuk merekam.",
-        "stop": "Hentikan rekaman",
-        "transcribing": "Mentranskripsi",
-        "recordingStatus": "Merekam {{time}}"
-      },
-      "voiceErrors": {
-        "insecureContext": "Demi keamanan, Chrome dan browser lain memblokir akses mikrofon pada halaman HTTP jarak jauh. Buka WebUI ini melalui HTTPS untuk menggunakan input suara.",
-        "unsupported": "Input suara tidak didukung di browser ini.",
-        "permission": "Izinkan mikrofon di bilah alamat, lalu coba lagi.",
-        "notConfigured": "Konfigurasikan penyedia transkripsi terlebih dahulu.",
-        "tooLong": "Rekaman terlalu panjang.",
-        "tooShort": "Tahan sedikit lebih lama untuk merekam suara.",
-        "noDevice": "Hubungkan mikrofon untuk merekam.",
-        "failed": "Tidak dapat mentranskripsi audio."
-      },
       "slash": {
         "ariaLabel": "Perintah slash",
         "navigateHint": "↑↓ Pilih",
@@ -2603,6 +2605,8 @@
   "recovery": {
     "details": "Detail",
     "restart": "Gateway dimulai ulang sebelum tugas selesai",
+    "autoResumed_one": "Gateway dimulai ulang. {{count}} tugas otomatis dilanjutkan",
+    "autoResumed_other": "Gateway dimulai ulang. {{count}} tugas otomatis dilanjutkan",
     "uncertainTool": "Alat mungkin sudah dijalankan",
     "interruptedAgain": "Tugas terhenti lagi",
     "actionFailed": "Coba lagi tindakan pemulihan",
@@ -2649,7 +2653,6 @@
   },
   "fileActions": {
     "menu": "Tindakan file untuk {{name}}",
-    "title": "Tindakan file",
     "copyAbsolute": "Salin jalur absolut",
     "copyRelative": "Salin jalur relatif",
     "copyReference": "Salin referensi",
@@ -2795,7 +2798,11 @@
       "switchView": "Ganti tampilan",
       "switchProject": "Ganti proyek",
       "switchSession": "Ganti sesi",
-      "archiveSession": "Arsipkan sesi"
+      "archiveSession": "Arsipkan sesi",
+      "windowControls": "Kontrol jendela",
+      "minimizeWindow": "Minimalkan",
+      "maximizeWindow": "Maksimalkan",
+      "restoreWindow": "Pulihkan"
     },
     "dialog": {
       "manual": "Tempel path",
@@ -2835,5 +2842,36 @@
       "cancel": "Batal",
       "switchDirectory": "Ganti direktori"
     }
+  },
+  "mobileDevices": {
+    "section": "Perangkat yang disandingkan",
+    "emptyTitle": "Gunakan nanobot di ponsel Anda",
+    "connect": "Hubungkan ponsel",
+    "add": "Tambah perangkat",
+    "scan": "Pindai dengan nanobot di ponsel Anda",
+    "qrAlt": "Kode QR pemasangan seluler",
+    "deviceMeta": "{{platform}}, terakhir terhubung {{lastSeen}}",
+    "remove": "Hapus",
+    "removeTitle": "Hapus {{name}}?",
+    "removeDescription": "Koneksi perangkat ini akan langsung terputus. Sandingkan ulang agar terhubung kembali.",
+    "removeFailed": "Tidak dapat menghapus perangkat",
+    "paired": "{{name}} berhasil disandingkan",
+    "loadFailed": "Tidak dapat memuat perangkat seluler",
+    "pairFailed": "Tidak dapat membuat kode pemasangan",
+    "expired": "Kode ini sudah kedaluwarsa",
+    "regenerate": "Kode baru",
+    "copyCode": "Salin kode pemasangan",
+    "copied": "Disalin",
+    "copyFailed": "Tidak dapat menyalin kode pemasangan",
+    "copiedHint": "Setelah jendela ditutup, kode tetap berlaku hingga kedaluwarsa",
+    "invalidate": "Batalkan kode",
+    "cancelFailed": "Tidak dapat membatalkan kode",
+    "httpsRequired": "Buka WebUI melalui alamat IP privat di jaringan lokal atau alamat HTTPS yang bisa diakses ponsel Anda.",
+    "lanWarning": "HTTP mengirim kredensial dan obrolan tanpa enkripsi. Lanjutkan hanya jika Anda menggunakan jaringan lokal tepercaya.",
+    "lanContinue": "Lanjutkan melalui HTTP",
+    "confirm": "Izinkan {{name}} terhubung?",
+    "access": "Hanya izinkan ponsel yang baru saja memindai kode. Ponsel ini dapat mengakses obrolan, pengaturan, dan alat hingga Anda menghapusnya.",
+    "allow": "Izinkan",
+    "decisionFailed": "Penyandingan gagal. Pindai kode baru."
   }
 }

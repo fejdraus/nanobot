@@ -11,10 +11,9 @@ export async function fetchAutomaticModelAPI(
   provider: string,
   model: string,
   reasoningEffort: string,
-  base: string = "",
 ): Promise<AutomaticModelAPIPayload> {
   const query = new URLSearchParams({ provider, model, reasoning_effort: reasoningEffort });
-  const payload = await request<unknown>(`${base}/api/settings/model-api?${query}`, token);
+  const payload = await request<unknown>(`/api/settings/model-api?${query}`, token);
   if (typeof payload !== "object" || payload === null) throw new Error("Invalid model API resolution");
   const result = payload as Record<string, unknown>;
   const api = result.api;
@@ -75,6 +74,10 @@ export const updateModelCallOrder = /*#__PURE__*/ mutationEndpoint<SettingsPaylo
 
 export const updateProviderSettings = /*#__PURE__*/ mutationEndpoint<SettingsPayload, [update: ProviderSettingsUpdate]>(
   "settings.provider.update", update => ({ ...update }),
+);
+
+export const deleteProviderSettings = /*#__PURE__*/ mutationEndpoint<SettingsPayload, [provider: string]>(
+  "settings.provider.delete", provider => ({ provider }),
 );
 
 export const createProviderSettings = /*#__PURE__*/ mutationEndpoint<SettingsPayload, [update: ProviderCreationUpdate]>(

@@ -1,12 +1,19 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { createTestRenderer, MockTreeSitterClient } from "@opentui/core/testing"
 
 import { NanobotTui } from "./app"
 import { client as createClient, options, waitUntil } from "./test-support"
 
 describe("NanobotTui /config and onboarding integration", () => {
-  test("paints onboarding immediately before gateway bootstrap and exits cleanly on Ctrl+C", async () => {
-    const setup = await createTestRenderer({ width: 88, height: 24 })
+  const originalLocale = process.env.LC_ALL
+  beforeAll(() => { process.env.LC_ALL = "en" })
+  afterAll(() => {
+    if (originalLocale === undefined) delete process.env.LC_ALL
+    else process.env.LC_ALL = originalLocale
+  })
+
+  test("paints onboarding immediately before gateway bootstrap and requires double Ctrl+C to exit", async () => {
+    const setup = await createTestRenderer({ width: 88, height: 24, exitOnCtrlC: false })
     let exited = false
     const mockClient = {
       ...createClient(),
@@ -31,6 +38,13 @@ describe("NanobotTui /config and onboarding integration", () => {
       expect(frame).toContain("Starting local gateway")
 
       setup.mockInput.pressKey("c", { ctrl: true })
+      await Bun.sleep(20)
+      await setup.renderOnce()
+      expect(exited).toBe(false)
+      expect(setup.renderer.isDestroyed).toBe(false)
+      expect(setup.captureCharFrame()).toContain("Press Ctrl+C again to exit")
+
+      setup.mockInput.pressKey("c", { ctrl: true })
       await waitUntil(() => exited || setup.renderer.isDestroyed)
       expect(exited || setup.renderer.isDestroyed).toBe(true)
     } finally {
@@ -39,8 +53,8 @@ describe("NanobotTui /config and onboarding integration", () => {
     }
   })
 
-  test("opens /config from slash command and syncs updated model to chat header", async () => {
-    const setup = await createTestRenderer({ width: 92, height: 24 })
+  test("opens /config and shows both draft actions on a narrow terminal", async () => {
+    const setup = await createTestRenderer({ width: 52, height: 24, exitOnCtrlC: false })
     const originalFetch = globalThis.fetch
     let mockSettings = {
       agent: {
@@ -142,7 +156,34 @@ describe("NanobotTui /config and onboarding integration", () => {
       expect(setup.captureCharFrame()).toContain("Configuration   Overview")
       expect(setup.captureCharFrame()).toContain("Models & presets")
 
+      // Editing a provider draft requires confirmation before discarding via Esc
+      const editor = (app as unknown as {
+        configEditor: {
+          openProviderConnect(name: string, ctx: { fromQuickStart: boolean; returnPage: "home" }): void
+          providerDraft: { apiKey: string; apiKeyEdited: boolean } | null
+        }
+      }).configEditor
+      editor.openProviderConnect("openai", { fromQuickStart: false, returnPage: "home" })
+      editor.providerDraft!.apiKey = "sk-dirty-integration"
+      editor.providerDraft!.apiKeyEdited = true
       setup.mockInput.pressEscape()
+      await waitUntil(() => setup.captureCharFrame().includes("Unsaved"))
+      expect(setup.captureCharFrame()).toContain("Unsaved · Esc discard  Ctrl+S save")
+      expect(editor.providerDraft?.apiKey).toBe("sk-dirty-integration")
+
+      setup.mockInput.pressArrow("down")
+      await setup.flush()
+      const afterMove = setup.captureCharFrame()
+      setup.mockInput.pressKey("c", { ctrl: true })
+      await setup.flush()
+      expect(setup.captureCharFrame()).toContain("Unsaved")
+      expect(afterMove).not.toContain("Unsaved")
+      expect(editor.providerDraft?.apiKey).toBe("sk-dirty-integration")
+
+      setup.mockInput.pressEscape()
+      await waitUntil(() => setup.captureCharFrame().includes("Configuration   Overview"))
+
+      setup.mockInput.pressKey("c", { ctrl: true })
       const deadline = Date.now() + 1_000
       while (Date.now() < deadline) {
         await setup.renderOnce()
@@ -150,6 +191,7 @@ describe("NanobotTui /config and onboarding integration", () => {
         await Bun.sleep(5)
       }
       expect(setup.captureCharFrame()).not.toContain("Configuration   Overview")
+      expect(setup.renderer.isDestroyed).toBe(false)
     } finally {
       globalThis.fetch = originalFetch
       app.stop()

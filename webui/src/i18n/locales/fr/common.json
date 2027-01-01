@@ -415,19 +415,17 @@
       "deliveryFailed": "Impossible d’envoyer le code. Vérifiez les autorisations d’envoi du bot et les journaux de la passerelle, puis envoyez-lui un autre message privé pour réessayer.",
       "deliverySending": "Envoi du code dans votre conversation. Si vous ne le recevez pas, envoyez un autre message privé au bot pour réessayer.",
       "title": "Associer un compte",
-      "description": "Saisissez le code d’association reçu dans la discussion.",
+      "description": "Saisissez le code d’association",
       "code": "Code d’association",
       "matched": "Correspondance {{channel}}. Connexion",
-      "expiresInline": "Le code expire {{expires}}.",
+      "expiresInline": "Expire dans {{expires}}",
       "queueCount": "{{count}} en attente",
-      "noMatch": "Aucune demande en attente ne correspond à ce code.",
+      "noMatch": "Le code ne correspond pas",
       "deny": "Refuser",
       "snooze": "Traiter plus tard",
       "pendingBadge": "Appairage en attente ({{count}})",
-      "expiresSoon": "bientôt",
+      "expiresSoon": "Expire bientôt",
       "codeExpired": "Le code d’appairage a expiré.",
-      "expiresSeconds": "dans {{count}} s",
-      "expiresMinutes": "dans {{count}} min",
       "previousRequest": "Demande d’appairage précédente",
       "nextRequest": "Demande d’appairage suivante",
       "queuePosition": "{{current}} / {{total}}",
@@ -444,6 +442,28 @@
     "disconnectedToast": "Connexion interrompue. La discussion temporaire reste en lecture seule afin que vous puissiez copier son contenu.",
     "disconnectedPlaceholder": "Connexion interrompue. Copiez le contenu souhaité ou fermez cette discussion temporaire.",
     "closingToast": "La discussion temporaire va être fermée"
+  },
+  "shortcuts": {
+    "title": "Raccourcis clavier",
+    "commands": "Commandes",
+    "search": "Rechercher une commande",
+    "empty": "Aucune commande trouvée",
+    "topic": "Sujet actuel",
+    "switch": "Changer de sujet ou de volet",
+    "navigation": "Navigation",
+    "keyboard": "Saisie et contrôles",
+    "focus": "Revenir à la zone de saisie",
+    "copy": "Copier la dernière réponse",
+    "edit": "Modifier le dernier message",
+    "previous": "Sujet précédent",
+    "next": "Sujet suivant",
+    "previousPane": "Volet précédent",
+    "nextPane": "Volet suivant",
+    "browse": "Parcourir les sujets sur l’accueil",
+    "newline": "Retour à la ligne",
+    "notices": "Accéder à la notification",
+    "theme": "Basculer entre modes clair et sombre",
+    "run": "Exécuter"
   },
   "sidebar": {
     "newChat": "Nouveau sujet",
@@ -762,6 +782,7 @@
       "usage": "Utilisation",
       "appearance": "Apparence",
       "notifications": "Notifications",
+      "devices": "Appareils",
       "models": "Modèles",
       "providers": "Fournisseurs",
       "image": "Images",
@@ -884,7 +905,6 @@
       "workspacePath": "Dossier de travail",
       "localServiceAccess": "Services locaux",
       "webuiDefaultAccess": "Accès par défaut",
-      "brandLogos": "Logos de marque",
       "browserNotifications": "Notifications du navigateur",
       "notificationReplyPreview": "Afficher un aperçu des réponses",
       "notificationSound": "Son de fin",
@@ -897,8 +917,6 @@
       "transcriptionProviderStatus": "État de configuration",
       "transcriptionModel": "Modèle",
       "transcriptionLanguage": "Langue",
-      "voiceDuration": "Durée maximale (secondes)",
-      "voiceUpload": "Taille maximale d’envoi (Mo)",
       "streamingText": "Texte en continu"
     },
     "help": {
@@ -912,7 +930,7 @@
       "notificationSound": "Joue un son à la fin d’une réponse, même en arrière-plan.",
       "localServiceAccessNative": "Les commandes Shell avec accès complet peuvent joindre les services de ce Mac.\n\nAutorise les commandes shell avec accès complet à atteindre les services sur ce Mac.",
       "webuiDefaultAccessNative": "Valeur par défaut des discussions de bureau sans permissions de projet.\n\nUtilisé par les chats natifs sans permission propre au projet.",
-      "transcription": "Transcrivez d’abord l’audio ; les plateformes de discussion partagent ces réglages.\n\nTranscrit l’entrée du micro avant l’envoi. Les messages vocaux des canaux utilisent les mêmes réglages.",
+      "transcription": "Transcrit uniquement les messages vocaux reçus dans les canaux de discussion.",
       "transcriptionProviderStatus": "Les clés API sont enregistrées dans Fournisseurs.\n\nLes clés API restent dans les fournisseurs, pas dans les réglages de transcription.",
       "transcriptionModel": "Utilisez la valeur par défaut ou saisissez l’ID de modèle requis.\n\nLaissez le modèle résolu par défaut, sauf si votre fournisseur exige un identifiant personnalisé.",
       "transcriptionLanguage": "Code de langue, comme zh ou en.\n\nIndice ISO-639 facultatif, comme en, zh, ja ou ko."
@@ -1089,6 +1107,9 @@
     },
     "providers": {
       "manageProviders": "Gérer les fournisseurs",
+      "remove": "Supprimer",
+      "removeConfirmTitle": "Supprimer {{provider}} ?",
+      "removeConfirmDescription": "La connexion et les identifiants enregistrés seront supprimés. Les préréglages seront conservés, mais nécessiteront un fournisseur configuré.",
       "configureProvider": "Configurer {{provider}}",
       "parameterCount": "{{count}} entrées",
       "useProviderSettings": "Utiliser les réglages du fournisseur",
@@ -1317,7 +1338,6 @@
       "configImport": "Importer mcp.json",
       "importConfig": "Importer",
       "openDocs": "Ouvrir la documentation",
-      "test": "Tester",
       "remove": "Supprimer",
       "enable": "Activer",
       "setup": "Connecter",
@@ -1395,7 +1415,7 @@
       "removeConfirmDescription": "Cela déconnectera {{name}} et supprimera sa configuration MCP enregistrée.",
       "saveAndReconnect": "Enregistrer et reconnecter",
       "unsavedToolsTitle": "Modifications d'outils non enregistrées",
-      "unsavedToolsDescription": "Vous avez des modifications non enregistrées pour les outils activés. Voulez-vous les enregistrer ou les ignorer avant de continuer ?"
+      "unsavedToolsDescription": "Enregistrer ou ignorer les modifications avant de continuer ?"
     },
     "observability": {
       "title": "Traces d’exécution",
@@ -1403,9 +1423,6 @@
       "environment": "Définissez LANGFUSE_SECRET_KEY et LANGFUSE_PUBLIC_KEY, puis redémarrez nanobot.",
       "allow": "Autoriser les traces Langfuse",
       "install": "Installer le module de traçage"
-    },
-    "legal": {
-      "thirdPartyBrands": "Les noms, logos et marques de produits appartiennent à leurs propriétaires respectifs. Leur utilisation sert uniquement à l'identification et n'implique aucune approbation."
     },
     "apps": {
       "allTypes": "Tous",
@@ -1740,7 +1757,6 @@
       "next": {
         "paused": "Désactivée",
         "pending": "En cours d’exécution",
-        "local": "En attente du déclencheur",
         "none": "Aucune prochaine exécution"
       },
       "message": {
@@ -1822,6 +1838,8 @@
       "installedTab": "Installées",
       "discoverTab": "Catalogue de compétences",
       "customGroup": "Personnalisées",
+      "projectGroup": "Du projet",
+      "sharedGroup": "Partagées",
       "builtinGroup": "Intégrées",
       "otherGroup": "Autres",
       "searchInstalled": "Rechercher les compétences installées",
@@ -1835,9 +1853,12 @@
       "statusDisabled": "Désactivée",
       "statusEnabled": "Activée",
       "statusNeedsSetup": "Configuration requise",
+      "readOnly": "Lecture seule",
+      "copyName": "Copier le nom",
+      "viewSource": "Voir SKILL.md",
       "showLess": "Afficher moins",
       "showMore": "Afficher plus",
-      "enabledControl": "Utiliser la compétence",
+      "enabledControl": "Activer la compétence",
       "enableSkill": "Activer {{name}}",
       "disableSkill": "Désactiver {{name}}",
       "updateFailed": "Impossible de mettre à jour cette compétence.",
@@ -1845,10 +1866,8 @@
       "deleteDescription": "Supprimez cette compétence de l’espace actuel.",
       "deleteAction": "Supprimer",
       "deleteFailed": "Impossible de supprimer cette compétence.",
-      "deleteConfirmName": "Saisissez {{name}} pour confirmer la suppression.",
       "deleteConfirmTitle": "Supprimer {{name}} ?",
       "deleteConfirmDescription": "Supprimez les fichiers de la compétence de l’espace. Cette action est irréversible.",
-      "deleteConfirmAction": "Supprimer la compétence",
       "instructionsTitle": "Instructions de la compétence",
       "setupRequired": "Configuration requise",
       "setupDescription": "Installez les dépendances sur l’hôte de la passerelle, puis vérifiez à nouveau.\n\nInstallez la dépendance manquante sur la machine qui exécute nanobot, puis vérifiez à nouveau.",
@@ -1884,6 +1903,8 @@
       "featured": "Compétences",
       "empty": "Aucune compétence disponible",
       "sourceWorkspace": "Personnalisée",
+      "sourceProject": "Du projet",
+      "sourceShared": "Partagée",
       "sourceBuiltin": "Intégrée",
       "openDetails": "Ouvrir les détails de {{name}}",
       "loadingDetail": "Chargement des détails",
@@ -2180,25 +2201,6 @@
         "edit": "Modifier le message"
       },
       "attachImage": "Joindre des fichiers",
-      "tools": {
-        "voice": "Entrée vocale"
-      },
-      "voice": {
-        "hint": "Sélectionnez pour dicter, ou maintenez pour enregistrer.",
-        "stop": "Arrêter l'enregistrement",
-        "transcribing": "Transcription",
-        "recordingStatus": "Enregistrement {{time}}"
-      },
-      "voiceErrors": {
-        "insecureContext": "Pour des raisons de sécurité, Chrome et d’autres navigateurs bloquent l’accès au microphone sur les pages HTTP distantes. Ouvrez cette WebUI en HTTPS pour utiliser la saisie vocale.",
-        "unsupported": "La saisie vocale n'est pas prise en charge par ce navigateur.",
-        "permission": "Autorisez le microphone dans la barre d'adresse, puis réessayez.",
-        "notConfigured": "Configurez d'abord un fournisseur de transcription.",
-        "tooLong": "L'enregistrement est trop long.",
-        "tooShort": "Maintenez un peu plus longtemps pour enregistrer la voix.",
-        "noDevice": "Branchez un micro pour enregistrer.",
-        "failed": "Impossible de transcrire l'audio."
-      },
       "slash": {
         "ariaLabel": "Commandes slash",
         "navigateHint": "↑↓ Naviguer",
@@ -2603,6 +2605,8 @@
   "recovery": {
     "details": "Détails",
     "restart": "La passerelle a redémarré avant la fin de la tâche",
+    "autoResumed_one": "Passerelle redémarrée. {{count}} tâche reprise automatiquement",
+    "autoResumed_other": "Passerelle redémarrée. {{count}} tâches reprises automatiquement",
     "uncertainTool": "Un outil a possiblement déjà été exécuté",
     "interruptedAgain": "La tâche a de nouveau été interrompue",
     "actionFailed": "Réessayez la récupération",
@@ -2649,7 +2653,6 @@
   },
   "fileActions": {
     "menu": "Actions du fichier {{name}}",
-    "title": "Actions du fichier",
     "copyAbsolute": "Copier le chemin absolu",
     "copyRelative": "Copier le chemin relatif",
     "copyReference": "Copier la référence",
@@ -2795,7 +2798,11 @@
       "switchView": "Changer de vue",
       "switchProject": "Changer de projet",
       "switchSession": "Changer de session",
-      "archiveSession": "Archiver la session"
+      "archiveSession": "Archiver la session",
+      "windowControls": "Contrôles de fenêtre",
+      "minimizeWindow": "Réduire",
+      "maximizeWindow": "Agrandir",
+      "restoreWindow": "Restaurer"
     },
     "dialog": {
       "manual": "Coller un chemin",
@@ -2835,5 +2842,36 @@
       "cancel": "Annuler",
       "switchDirectory": "Changer de dossier"
     }
+  },
+  "mobileDevices": {
+    "section": "Appareils associés",
+    "emptyTitle": "Utilisez nanobot sur votre téléphone",
+    "connect": "Connecter un téléphone",
+    "add": "Ajouter un appareil",
+    "scan": "Scannez avec nanobot sur votre téléphone",
+    "qrAlt": "QR code d’association mobile",
+    "deviceMeta": "{{platform}}, dernière connexion : {{lastSeen}}",
+    "remove": "Retirer",
+    "removeTitle": "Retirer {{name}} ?",
+    "removeDescription": "Cet appareil sera immédiatement déconnecté. Associez-le à nouveau pour le reconnecter.",
+    "removeFailed": "Impossible de retirer l’appareil",
+    "paired": "{{name}} associé",
+    "loadFailed": "Impossible de charger les appareils mobiles",
+    "pairFailed": "Impossible de générer un code d’association",
+    "expired": "Ce code a expiré",
+    "regenerate": "Nouveau code",
+    "copyCode": "Copier le code d’association",
+    "copied": "Copié",
+    "copyFailed": "Impossible de copier le code d’association",
+    "copiedHint": "Après la fermeture, le code reste valide jusqu’à son expiration",
+    "invalidate": "Invalider le code",
+    "cancelFailed": "Impossible d’invalider le code",
+    "httpsRequired": "Ouvrez l’interface Web via une adresse IP privée du réseau local ou une adresse HTTPS accessible depuis votre téléphone.",
+    "lanWarning": "HTTP transmet vos identifiants et vos discussions sans les chiffrer. Ne continuez que sur un réseau local de confiance.",
+    "lanContinue": "Continuer via HTTP",
+    "confirm": "Autoriser la connexion de {{name}} ?",
+    "access": "N’autorisez que le téléphone qui vient de scanner le code. Il aura accès aux discussions, aux réglages et aux outils jusqu’à son retrait.",
+    "allow": "Autoriser",
+    "decisionFailed": "Échec de l’association. Scannez un nouveau code."
   }
 }

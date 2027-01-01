@@ -9,7 +9,7 @@ import { BlurMorph } from "@/components/ui/motion-primitives";
 import type { ImageGenerationSettingsUpdate } from "@/lib/types";
 import { MediaGroup, useCapabilityForm, type MediaCapability } from "./CapabilityForm";
 
-export { imageGenerationFormFromPayload, imageGenerationNumbersValid } from "@/application/settings/editors/capabilities";
+export { imageGenerationFormFromPayload } from "@/application/settings/editors/capabilities";
 
 const imageOptions = {
   defaultAspectRatio: ["1:1", "3:4", "9:16", "4:3", "16:9", "3:2", "2:3", "21:9"],
@@ -65,7 +65,6 @@ export function ImageGenerationSettings(props: ImageProps) {
             provider={form.provider}
             models={selected?.models ?? []}
             value={form.model}
-            showProviderLogos={props.showBrandLogos}
             emptyLabel={t("settings.image.selectModel", "Select image model")}
             searchPlaceholder={t("settings.image.searchOrTypeModel", "Search or type model ID")}
             emptyMessage={t("settings.image.typeModelId", "Type the model ID supported by this provider.")}

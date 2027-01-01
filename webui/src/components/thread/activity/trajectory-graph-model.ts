@@ -413,12 +413,11 @@ function extractRawSteps(
       // Only generic tools and plain trace lines inherit state from another call on the same line.
       const state = event ?? stateByLine.get(key);
       const traceStatus = !event && state ? visibleStatus(phaseStatus(state.phase)) : status;
-      const error = traceStatus === "error" ? toolProgressError(state?.error) : undefined;
       const trace = parseGenericToolTrace(line);
       if (trace) {
         const suffix = i + 1 === entries.length ? "tail" : i + 1;
         const details = genericDetails(trace, entry, rawArgs, suffix, subagentTasks);
-        const item: GenericToolRunItem = { trace, status: traceStatus, error };
+        const item: GenericToolRunItem = { trace, status: traceStatus };
         const unfold = batchId && batchSize <= 4;
         const previous = i > 0 && !unfold ? steps.at(-1) : undefined;
         if (
@@ -440,6 +439,8 @@ function extractRawSteps(
         }
         continue;
       }
+
+      const error = traceStatus === "error" ? toolProgressError(state?.error) : undefined;
 
       const shell = SHELL_TOOL_NAMES.has(name.toLowerCase());
       const sessionId = name === "exec" && event?.phase === "end" ? sessionIdFromExecResult(event.result) : undefined;
@@ -847,16 +848,24 @@ export function describeLiveTrajectoryActivity(
   graph: TrajectoryGraph,
   mcpPresetsByName: Map<string, McpServer>,
   t: TFunction,
-): string {
+): { label: string; mcpServer?: string } {
   const runningRows = graph.rows.filter((row) => row.status === "running");
   const runningLanes = new Set(runningRows.map((row) => row.lane));
   const openAsync = graph.branches.filter((b) => b.kind === "async" && b.outcome === "open");
   const parallel = graph.branches.some((b) => b.kind === "parallel" && b.outcome === "open");
   if (parallel || runningRows.length + openAsync.filter((b) => !runningLanes.has(b.lane)).length >= 2) {
-    return t("message.activityLive.parallel", { defaultValue: "Running in parallel" });
+    return { label: t("message.activityLive.parallel", { defaultValue: "Running in parallel" }) };
   }
   const openBranchRow = openAsync.length === 1 && openAsync[0].fromRow >= 0 ? graph.rows[openAsync[0].fromRow] : undefined;
   const focus = runningRows.at(-1) ?? openBranchRow ?? graph.rows.at(-1);
+  if (focus?.payload.type === "catalog-mcp") {
+    const { displayName, serverName } = splitMcpToolName(focus.payload.toolName, mcpPresetsByName);
+    return { label: t("message.activityLive.mcp", { name: displayName, defaultValue: "Calling {{name}}" }), mcpServer: serverName };
+  }
+  return { label: liveActivityLabel(focus, t) };
+}
+
+function liveActivityLabel(focus: TrajectoryRow | undefined, t: TFunction): string {
   if (!focus || focus.kind === "reasoning") return t("message.activityLive.thinking", { defaultValue: "Thinking" });
   if (focus.kind === "file-edit") return t("message.activityLive.editing", { defaultValue: "Editing" });
   if (focus.kind.startsWith("command")) return t("message.activityLive.command", { defaultValue: "Running command" });
@@ -866,10 +875,6 @@ export function describeLiveTrajectoryActivity(
     return clockSleepSeconds(focus.payload.event) > 0
       ? t("message.activityLive.waiting", { defaultValue: "Waiting" })
       : t("message.agentActivity.checkingCurrentTime", { defaultValue: "Checking time" });
-  }
-  if (focus.payload.type === "catalog-mcp") {
-    const { displayName } = splitMcpToolName(focus.payload.toolName, mcpPresetsByName);
-    return t("message.activityLive.mcp", { name: displayName, defaultValue: "Calling {{name}}" });
   }
   if (focus.payload.type === "catalog-cli") {
     const displayName = focus.payload.app?.display_name || formatBrandName(focus.payload.name);
